@@ -117,6 +117,7 @@ struct Plan: Codable, Identifiable, Hashable {
     var rawText: String               // 导入时的原文，用来“恢复到导入时的版本”
     var importStartDate: String? = nil
     var archived = false              // 归档后在书架上收进“已归档”
+    var bookNote = ""                 // 书的备注：学习网站、资料、注意事项，进书就能看到
 
     var endDate: String { days.last?.date ?? startDate }
 
@@ -152,12 +153,13 @@ struct Plan: Codable, Identifiable, Hashable {
     }
 
     init(id: UUID = UUID(), name: String, startDate: String, days: [PlanDay], rawText: String,
-         importStartDate: String? = nil, archived: Bool = false) {
+         importStartDate: String? = nil, archived: Bool = false, bookNote: String = "") {
         self.id = id; self.name = name; self.startDate = startDate; self.days = days
         self.rawText = rawText; self.importStartDate = importStartDate; self.archived = archived
+        self.bookNote = bookNote
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, startDate, days, rawText, importStartDate, archived }
+    enum CodingKeys: String, CodingKey { case id, name, startDate, days, rawText, importStartDate, archived, bookNote }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -168,6 +170,7 @@ struct Plan: Codable, Identifiable, Hashable {
         rawText = try c.decodeIfPresent(String.self, forKey: .rawText) ?? ""
         importStartDate = try c.decodeIfPresent(String.self, forKey: .importStartDate)
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        bookNote = try c.decodeIfPresent(String.self, forKey: .bookNote) ?? ""
     }
 }
 

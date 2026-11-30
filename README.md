@@ -70,6 +70,12 @@ xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release
 
 ## 一本书里怎么用
 
+- **书的备注**：每本书有一份自己的备注，用来写学习网站、资料、注意事项，放在今天页最上面
+  - 没写过时只有一行灰色的“添加书的备注”，点它开始写
+  - 写好后点“编辑”就地改，点“书的备注”这几个字可以收起成一行，收起状态会记住
+  - 网址会自动变成能点的蓝色链接（`https://…`、`docs.python.org` 这种都认），点了用浏览器打开
+  - 在“编辑这本书”窗口顶部也能改，改的是同一份
+  - “今天要做”页里，有备注的书在书名右边有个黄色圆点，点它弹出备注
 - **今天页**：顶部是 `< 书架`、书名、`Day X / 总天数 · 日期` 和进度条。下面只有两行：**学什么**和**力扣**，前面的方框可以打勾
 - **点“学什么”那行的文字**，会弹出备注：要做什么、怎么做、搜索词（带复制按钮）、过关标准，还有“我的备注”可以自己写。原计划里没写的项（比如 Python 计划没有“怎么做”）直接不显示
 - **点力扣那行**，会弹出题目信息和搜索词，比如 `LeetCode 1 Two Sum`
@@ -156,7 +162,7 @@ xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release
 
 | 文件 | 内容 |
 |---|---|
-| `plans.json` | 书架上所有的书（含 `archived` 归档标记，力扣题会拆出 `leetcodeId / leetcodeTitleEN / leetcodeTitleCN`）。每个计划里存着导入时的原文 `rawText`，“恢复到导入时的版本”就是重新解析这份原文 |
+| `plans.json` | 书架上所有的书（含 `archived` 归档标记、`bookNote` 书的备注，力扣题会拆出 `leetcodeId / leetcodeTitleEN / leetcodeTitleCN`）。每个计划里存着导入时的原文 `rawText`，“恢复到导入时的版本”就是重新解析这份原文 |
 | `progress.json` | 按书 id 分开存，和计划内容分开。每本书里有：`days`（每天的打勾 `learn` / `leetcode`、今天最重要的一件事 `mostImportant`、我的备注）、`checkins`（按时打卡）、`makeups`（补打）、`hours` / `totalHours` / `hoursPerDay`（学习时长）、`reviews` / `reviewsDone`（复习安排和完成情况）、`wrongLeetcode`（错题本）、`recurringTasks`（重复任务的规则，只存一条，每天按规则生成）；每天的 `days` 里还有 `extraTasks`（这天临时加的任务）、`recurringDone`（这天打了勾的重复任务）和 `overrides`（“只改今天”的改动） |
 
 想从头再来，就退出 App，删掉这个文件夹，再重新打开。
@@ -194,6 +200,7 @@ DailyPlanMac/
 │   ├── TaskModel.swift        # 临时任务、重复任务、频率规则
 │   ├── TaskStore.swift        # 加 / 改 / 删任务（只改今天 or 以后都改）
 │   ├── TaskViews.swift        # 任务行、“加一个今天的任务”、输入框
+│   ├── BookNoteViews.swift    # 书的备注：今天页顶部卡片、链接识别、“今天要做”里的圆点
 │   ├── PlanEditorView.swift   # 导入窗口、编辑窗口
 │   └── python-plan.md         # 预置计划原文
 └── README.md

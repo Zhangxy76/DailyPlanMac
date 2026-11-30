@@ -250,6 +250,7 @@ struct TodayView: View {
         let state = store.state(for: plan)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                BookNoteCard(plan: plan)
                 if case .active(let today) = state, let y = store.dayBefore(today, in: plan),
                    !store.isComplete(plan, y), !store.progress(plan, y.date).skipped {
                     MissedBanner(plan: plan, yesterday: y) { catchUp = y }

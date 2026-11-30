@@ -94,11 +94,16 @@ struct PlanEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                TextField("计划名字", text: $draft.name).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
-                Text("共 \(draft.days.count) 天 · \(DateUtil.short(draft.days.first?.date ?? draft.startDate)) – \(DateUtil.short(draft.endDate))")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    TextField("计划名字", text: $draft.name).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                    Text("共 \(draft.days.count) 天 · \(DateUtil.short(draft.days.first?.date ?? draft.startDate)) – \(DateUtil.short(draft.endDate))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                TextField("书的备注（可不填）：学习网站、资料、注意事项…", text: $draft.bookNote, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...4)
             }
             .padding(12)
 

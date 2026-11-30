@@ -226,6 +226,7 @@ struct TodaySummaryView: View {
         let plan: Plan
         let day: PlanDay
         let onOpen: () -> Void
+        var showNoteDot = false        // “今天要做”页：书名右边显示备注圆点
         @State private var showLearn = false
         @State private var showLeet = false
 
@@ -248,6 +249,7 @@ struct TodaySummaryView: View {
                             .font(.caption).foregroundStyle(.orange)
                             .help("已连续打卡 \(store.streak(plan)) 天")
                     }
+                    if showNoteDot { BookNoteDot(plan: plan) }
                     Button { AppDelegate.shared.openBookWindow(plan.id) } label: {
                         Image(systemName: "macwindow.badge.plus")
                     }
@@ -323,7 +325,8 @@ struct TodayAllView: View {
                         .padding(.top, 30)
                     }
                     ForEach(items) { item in
-                        TodaySummaryView.BookToday(plan: item.plan, day: item.day, onOpen: { onOpen(item.plan) })
+                        TodaySummaryView.BookToday(plan: item.plan, day: item.day, onOpen: { onOpen(item.plan) },
+                                                   showNoteDot: true)
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))

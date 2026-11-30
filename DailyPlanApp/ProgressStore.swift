@@ -143,7 +143,14 @@ final class PlanStore: ObservableObject {
     func importedVersion(of plan: Plan) -> Plan {
         var fresh = PlanParser.parse(plan.rawText, name: plan.name, startDate: plan.importStartDate).plan
         fresh.id = plan.id
+        fresh.bookNote = plan.bookNote      // 书的备注是自己写的，恢复导入版本时保留
         return fresh
+    }
+
+    func setBookNote(_ id: UUID, _ note: String) {
+        guard let i = plans.firstIndex(where: { $0.id == id }) else { return }
+        plans[i].bookNote = note
+        savePlans()
     }
 
     func setArchived(_ id: UUID, _ archived: Bool) {
