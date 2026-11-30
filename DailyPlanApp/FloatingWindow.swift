@@ -24,6 +24,10 @@ final class WindowSettings: ObservableObject {
     @Published var showTodaySummary: Bool {
         didSet { UserDefaults.standard.set(showTodaySummary, forKey: "showTodaySummary") }
     }
+    /// 允许 AI / 外部程序通过本机入口操控（MCP 等）
+    @Published var allowAPI: Bool {
+        didSet { UserDefaults.standard.set(allowAPI, forKey: "allowAPI") }
+    }
     @Published var showInDock: Bool {
         didSet { UserDefaults.standard.set(showInDock, forKey: "showInDock"); dockChanged.send() }
     }
@@ -34,7 +38,8 @@ final class WindowSettings: ObservableObject {
 
     private init() {
         UserDefaults.standard.register(defaults: ["pinned": true, "desktopMode": false, "showInDock": true,
-                                                  "showTodaySummary": true])
+                                                  "showTodaySummary": true, "allowAPI": true])
+        allowAPI = UserDefaults.standard.bool(forKey: "allowAPI")
         showTodaySummary = UserDefaults.standard.bool(forKey: "showTodaySummary")
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
@@ -79,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         makePanel()
         makeStatusItem()
         restoreBookWindows()
+        LocalAPI.shared.start()
 
         // 书被删了 → 关掉它的单独窗口
         PlanStore.shared.$plans

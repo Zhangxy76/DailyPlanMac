@@ -156,6 +156,55 @@ xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release
 
 想改已经放进书架的书：右键卡片 → 编辑这本书…。编辑窗口里有“恢复到导入时的版本”。
 
+## 让 AI 来操控（MCP）
+
+DailyPlan 自带一个 MCP 接口，支持 MCP 的 AI（Claude Code、Claude 桌面版等，以后接 Meta Muse 也走这里）可以直接帮你查计划、打勾、加任务。
+
+**能做的 9 件事**（不开放任何删除）：
+
+| 动作 | 说明 |
+|---|---|
+| `list_books` | 列出书架上的书：状态、天数、完成情况、连续打卡、今天第几天 |
+| `get_today` | 今天要做什么：每本在学的书今天的学什么 / 力扣 / 任务（含是否打勾）、最重要的一件事、书的备注、要复习 / 重做的 |
+| `get_day` | 某本书某一天的完整内容 |
+| `set_check` | 给学什么 / 力扣 / 任务打勾或取消 |
+| `add_task` | 加任务，可选频率（仅一次 / 每天 / 每周几天 / 每隔几天 / 工作日 / 周末）和结束日期 |
+| `set_most_important` | 写“今天最重要的一件事” |
+| `set_book_note` | 写书的备注（加在后面或整个替换） |
+| `import_book` | 导入一本新书（给计划全文） |
+| `timer` | 计时：开始 / 暂停 / 继续 / 结束 / 查看 |
+
+书可以用名字的一部分来指，比如“口语”。
+
+**怎么接上**：MCP 的启动命令就是 App 本身加上 `--mcp` 参数。下面的路径换成你的 `DailyPlan.app` 实际所在位置，放在“应用程序”里就是 `/Applications/DailyPlan.app`。
+
+- Claude Code：
+
+  ```bash
+  claude mcp add dailyplan -- /Applications/DailyPlan.app/Contents/MacOS/DailyPlan --mcp
+  ```
+
+- Claude 桌面版，或其他用 JSON 配置的 MCP 客户端：
+
+  ```json
+  {
+    "mcpServers": {
+      "dailyplan": {
+        "command": "/Applications/DailyPlan.app/Contents/MacOS/DailyPlan",
+        "args": ["--mcp"]
+      }
+    }
+  }
+  ```
+
+接上以后，直接跟 AI 说“我今天要做什么”“把 Python 书今天的力扣打勾”“给口语书加个任务，每周一三五跟读 20 分钟”就行。
+
+**安全**：
+- 入口只在本机（127.0.0.1）开放，别的电脑连不上。每次启动会生成一个随机口令，存在数据文件夹的 `api.json` 里，只有你自己能读
+- 改动都由 App 自己执行，界面会立刻刷新，不会和外部程序抢着写文件
+- App 没开的话，AI 第一次调用时会自动把它打开
+- 不想让 AI 碰：齿轮 ⚙︎ 或 ⋯ 菜单里取消勾选“允许 AI / 外部程序操控（MCP）”。关掉后 AI 的每个请求都会被拒绝
+
 ## 数据存在哪
 
 `~/Library/Application Support/DailyPlan/`
@@ -187,7 +236,7 @@ xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release
 DailyPlanMac/
 ├── DailyPlan.xcodeproj
 ├── DailyPlanApp/
-│   ├── DailyPlanApp.swift     # 入口
+│   ├── DailyPlanApp.swift     # 入口：普通启动是 App，带 --mcp 是 MCP 接口
 │   ├── FloatingWindow.swift   # 浮动窗口（钉住 / 桌面模式）、每本书的单独窗口、菜单栏、开机启动
 │   ├── PlanModel.swift        # 数据模型、日期工具
 │   ├── PlanParser.swift       # 粘贴文字 → 每天的任务
@@ -201,6 +250,8 @@ DailyPlanMac/
 │   ├── TaskStore.swift        # 加 / 改 / 删任务（只改今天 or 以后都改）
 │   ├── TaskViews.swift        # 任务行、“加一个今天的任务”、输入框
 │   ├── BookNoteViews.swift    # 书的备注：今天页顶部卡片、链接识别、“今天要做”里的圆点
+│   ├── LocalAPI.swift         # 本机入口（127.0.0.1 + 口令）和开放给 AI 的 9 个动作
+│   ├── MCPServer.swift        # DailyPlan --mcp：MCP 接口，把 AI 的指令转给 App
 │   ├── PlanEditorView.swift   # 导入窗口、编辑窗口
 │   └── python-plan.md         # 预置计划原文
 └── README.md

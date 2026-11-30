@@ -31,14 +31,19 @@ final class PlanStore: ObservableObject {
     private var plansURL: URL { dir.appendingPathComponent("plans.json") }
     private var progressURL: URL { dir.appendingPathComponent("progress.json") }
 
-    private init() {
+    /// 数据文件夹（MCP 模式也用它找 api.json，所以单独拿出来）
+    static func dataDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         var d = base.appendingPathComponent("DailyPlan", isDirectory: true)
         #if DEBUG
         // 测试用：-dataDir /some/path，不碰真实数据
         if let o = UserDefaults.standard.string(forKey: "dataDir") { d = URL(fileURLWithPath: o, isDirectory: true) }
         #endif
-        dir = d
+        return d
+    }
+
+    private init() {
+        dir = Self.dataDirectory()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         load()
     }
