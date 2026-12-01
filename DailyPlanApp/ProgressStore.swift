@@ -69,11 +69,6 @@ final class PlanStore: ObservableObject {
                 plans[i].days[j].notes.logicLabel = label
             }
         }
-        // 只在第一次打开（还没有 plans.json）时放进预置的书；之后用户删掉它，App 照常用，不会再塞回来
-        if !FileManager.default.fileExists(atPath: plansURL.path), let preset = Self.presetPlan() {
-            plans = [preset]
-            savePlans()
-        }
         if let s = UserDefaults.standard.string(forKey: "currentPlanID"), let id = UUID(uuidString: s),
            plans.contains(where: { $0.id == id }) {
             currentPlanID = id
@@ -83,12 +78,6 @@ final class PlanStore: ObservableObject {
         syncAllToday()
     }
 
-    /// 预置：第一次打开时，用和“导入”同一套流程，从 App 里带的 python-plan.md 生成
-    static func presetPlan() -> Plan? {
-        guard let url = Bundle.main.url(forResource: "python-plan", withExtension: "md"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        return PlanParser.parse(text, name: "Python 30 天精通计划").plan
-    }
 
     private func savePlans() { write(plans, to: plansURL) }
     private func saveProgress() { write(progress, to: progressURL) }
