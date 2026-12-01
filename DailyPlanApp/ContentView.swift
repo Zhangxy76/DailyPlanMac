@@ -640,6 +640,24 @@ enum PlanActions {
             NSApp.activate(ignoringOtherApps: true)
             if a.runModal() == .alertSecondButtonReturn { go += ask }
         }
+        // 次数：最后一次先提醒；用完了警告“会中断连续打卡”
+        let last = go.filter { store.restLeft($0) == 1 }
+        let over = go.filter { store.restLeft($0) <= 0 }
+        if !last.isEmpty || !over.isEmpty {
+            let a = NSAlert()
+            a.alertStyle = over.isEmpty ? .informational : .warning
+            a.messageText = over.isEmpty ? "这是最后一次可以顺延的休息" : "休息次数用完了"
+            var lines = last.map { "《\($0.name)》：这是最后一次休息（一共 \(store.restAllowance($0)) 次），之后再休息就会中断连续打卡。" }
+            lines += over.map { "《\($0.name)》：\(store.restAllowance($0)) 次休息已经用完，这次休息会中断连续打卡。计划照样往后顺延一天。" }
+            a.informativeText = lines.joined(separator: "\n\n")
+            a.addButton(withTitle: "仍要休息")
+            a.addButton(withTitle: "不休息了")
+            NSApp.activate(ignoringOtherApps: true)
+            if a.runModal() != .alertFirstButtonReturn {
+                let skip = Set((last + over).map(\.id))
+                go.removeAll { skip.contains($0.id) }
+            }
+        }
         for p in go { store.rest(p.id) }
     }
 

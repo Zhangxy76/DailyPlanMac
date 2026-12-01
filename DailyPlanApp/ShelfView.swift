@@ -263,9 +263,14 @@ struct TodaySummaryView: View {
                                 .font(.caption).buttonStyle(.borderless)
                                 .help("恢复原计划：明天起的每一天挪回来一天")
                         } else if store.canRest(plan) {
-                            Button { PlanActions.rest([plan]) } label: { Label("休息", systemImage: "cup.and.saucer") }
-                                .font(.caption).buttonStyle(.borderless)
-                                .help("这本书今天休息：今天和后面的计划都往后挪一天，不算断签")
+                            let left = store.restLeft(plan)
+                            Button { PlanActions.rest([plan]) } label: {
+                                Label(left > 0 ? "休息（剩 \(left) 次）" : "休息（已用完）", systemImage: "cup.and.saucer")
+                            }
+                            .font(.caption).buttonStyle(.borderless)
+                            .foregroundStyle(left > 0 ? Color.primary : Color.orange)
+                            .help(left > 0 ? "这本书今天休息：今天和后面的计划都往后挪一天，不算断签。一共 \(store.restAllowance(plan)) 次，还剩 \(left) 次"
+                                           : "次数已用完：还能休息，但会中断连续打卡")
                         }
                     }
                     Button { AppDelegate.shared.openBookWindow(plan.id) } label: {
@@ -301,10 +306,13 @@ struct RestNote: View {
     let next: PlanDay
 
     var body: some View {
+        let over = store.isOverLimitRest(plan)
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "cup.and.saucer.fill").foregroundStyle(.secondary)
+            Image(systemName: "cup.and.saucer.fill").foregroundStyle(over ? Color.orange : .secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text("今天休息，连续打卡不会断").font(.callout)
+                Text(over ? "今天休息（次数已用完，连续打卡会中断）" : "今天休息，连续打卡不会断").font(.callout)
+                    .foregroundStyle(over ? Color.orange : .primary)
+                Text("休息次数：已用 \(store.restUsed(plan)) / \(store.restAllowance(plan)) 次").font(.caption2).foregroundStyle(.secondary)
                 Text("明天 \(DateUtil.short(next.date)) 继续 Day \(next.day)：\(next.learnTopic)")
                     .font(.caption).foregroundStyle(.secondary)
             }

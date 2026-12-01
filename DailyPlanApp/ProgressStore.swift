@@ -253,6 +253,13 @@ final class PlanStore: ObservableObject {
 
     func isResting(_ plan: Plan) -> Bool { book(plan).restDays.contains(today) }
 
+    /// 每本书能休息几次：天数的 1/10（30 天 → 3 次），至少 1 次
+    func restAllowance(_ plan: Plan) -> Int { max(1, plan.days.count / 10) }
+    func restUsed(_ plan: Plan) -> Int { book(plan).restDays.count }
+    func restLeft(_ plan: Plan) -> Int { restAllowance(plan) - restUsed(plan) }
+    /// 今天的休息是不是超出了次数（照样顺延，但算断签）
+    func isOverLimitRest(_ plan: Plan) -> Bool { book(plan).overLimitRests.contains(today) }
+
     /// 今天这本书的完成情况（学什么 + 力扣 + 今天的任务）；今天没安排就是 nil
     func todayCompletion(_ plan: Plan) -> (done: Int, total: Int)? {
         guard case .active(let d) = state(for: plan), d.date == today else { return nil }
@@ -285,8 +292,10 @@ final class PlanStore: ObservableObject {
         guard np.changeDate(of: d.id, to: DateUtil.adding(days: 1, to: today), shiftFollowing: true) else { return false }
         updatePlan(np)
         let t = today
+        let over = restLeft(p) <= 0
         mutate(np) { b in
             if !b.restDays.contains(t) { b.restDays.append(t) }
+            if over, !b.overLimitRests.contains(t) { b.overLimitRests.append(t) }
             // 这一天挪到明天了，今天的打卡撤掉（到了明天做完会重新算）
             b.checkins[t] = nil; b.makeups[t] = nil; b.hours[t] = nil
             b.recomputeHours()
@@ -303,7 +312,10 @@ final class PlanStore: ObservableObject {
         guard np.changeDate(of: next.id, to: today, shiftFollowing: true) else { return false }
         updatePlan(np)
         let t = today
-        mutate(np) { $0.restDays.removeAll { $0 == t } }
+        mutate(np) { b in
+            b.restDays.removeAll { $0 == t }          // 次数还回去
+            b.overLimitRests.removeAll { $0 == t }
+        }
         syncCheckin(np, t)      // 挪回来的这天如果已经都打勾了，恢复今天的打卡
         return true
     }
@@ -357,7 +369,7 @@ final class PlanStore: ObservableObject {
     /// 连续打卡：按自然日往回数，只算按时打卡；今天还没打就从昨天数起
     /// 休息日不算断：往回数时跳过休息日（也不 +1）
     func streak(_ plan: Plan) -> Int {
-        let b = book(plan), c = b.checkins, rest = Set(b.restDays)
+        let b = book(plan), c = b.checkins, rest = Set(b.restDays).subtracting(b.overLimitRests)   // 超出次数的休息算断
         var d = (c[today] == true || rest.contains(today)) ? today : DateUtil.adding(days: -1, to: today)
         var n = 0
         while true {
@@ -373,7 +385,9 @@ final class PlanStore: ObservableObject {
     /// 昨天是这本书里的一天，但没有按时打卡
     func missedYesterday(_ plan: Plan) -> Bool {
         let y = DateUtil.adding(days: -1, to: today)
-        guard plan.days.contains(where: { $0.date == y }), !book(plan).restDays.contains(y) else { return false }
+        let b = book(plan)
+        if b.overLimitRests.contains(y) { return b.checkins[y] != true }     // 超出次数的休息：算没打卡
+        guard plan.days.contains(where: { $0.date == y }), !b.restDays.contains(y) else { return false }
         return book(plan).checkins[y] != true
     }
 

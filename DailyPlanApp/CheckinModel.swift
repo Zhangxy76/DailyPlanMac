@@ -34,11 +34,12 @@ struct BookProgress: Codable {
     var wrongLeetcode: [String: WrongItem] = [:]
     var recurringTasks: [RecurringTask] = []   // 重复任务的规则（每天按规则生成那天的行）
     var restDays: [String] = []                // 点了“今日休息”的日期（那天之后的计划整体顺延一天）
+    var overLimitRests: [String] = []          // 其中超出休息次数的日期：照样顺延，但算断签
 
     init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case days, checkins, makeups, hours, totalHours, hoursPerDay, reviews, reviewsDone, wrongLeetcode, recurringTasks, restDays
+        case days, checkins, makeups, hours, totalHours, hoursPerDay, reviews, reviewsDone, wrongLeetcode, recurringTasks, restDays, overLimitRests
     }
 
     struct AnyKey: CodingKey {
@@ -64,6 +65,7 @@ struct BookProgress: Codable {
             wrongLeetcode = try c.decodeIfPresent([String: WrongItem].self, forKey: .wrongLeetcode) ?? [:]
             recurringTasks = try c.decodeIfPresent([RecurringTask].self, forKey: .recurringTasks) ?? []
             restDays = try c.decodeIfPresent([String].self, forKey: .restDays) ?? []
+            overLimitRests = try c.decodeIfPresent([String].self, forKey: .overLimitRests) ?? []
         } else {
             // 旧格式：{ "2026-11-21": {...}, ... } 直接按日期存
             for k in any.allKeys where DateUtil.date(k.stringValue) != nil {
@@ -85,6 +87,7 @@ struct BookProgress: Codable {
         try c.encode(wrongLeetcode, forKey: .wrongLeetcode)
         try c.encode(recurringTasks, forKey: .recurringTasks)
         try c.encode(restDays, forKey: .restDays)
+        try c.encode(overLimitRests, forKey: .overLimitRests)
     }
 
     /// 累计打卡天数（按时 + 补打）
