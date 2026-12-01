@@ -234,6 +234,7 @@ struct BookHeader: View {
         case .notStarted(let d): return "还没开始，Day \(d.day) 是 \(DateUtil.short(d.date))"
         case .active(let d): return "Day \(d.day) / \(n) · \(DateUtil.display(store.today))"
         case .finished(let d): return "已完成，Day \(d.day) 验收清单"
+        case .rest(let d): return "今天休息 · 明天继续 Day \(d.day) / \(n)"
         case .empty: return "这本书里还没有任何一天"
         }
     }
@@ -259,7 +260,16 @@ struct TodayView: View {
                     Text("计划已结束：一共完成 \(store.completedCount(plan)) / \(plan.days.count) 天")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let day = state.day {
+                if case .rest(let next) = state {
+                    HStack(alignment: .firstTextBaseline) {
+                        RestNote(plan: plan, next: next)
+                        Spacer()
+                        Button("取消休息") { store.cancelRest(plan.id) }.buttonStyle(.borderless).font(.caption)
+                    }
+                    .padding(10)
+                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    StudyTimerView()
+                } else if let day = state.day {
                     DayDetail(plan: plan, day: day)
                     StudyTimerView()
                     DueList(plan: plan, day: day)
@@ -612,6 +622,25 @@ enum PlanActions {
         if panel.runModal() == .OK, let url = panel.url {
             try? PlanStore.shared.exportMarkdown(plan).write(to: url, atomically: true, encoding: .utf8)
         }
+    }
+
+    /// 今日休息：今天完成不到 2/5 的直接顺延；已完成 2/5 及以上的先问一句
+    static func rest(_ plans: [Plan]) {
+        let store = PlanStore.shared
+        let candidates = plans.filter { store.canRest($0) }
+        let ask = candidates.filter { store.shouldAskBeforeRest($0) }
+        var go = candidates.filter { !store.shouldAskBeforeRest($0) }
+        if !ask.isEmpty {
+            let a = NSAlert()
+            a.messageText = ask.count == 1 ? "《\(ask[0].name)》今天的任务不多了" : "这几本书今天的任务不多了"
+            let lines = ask.compactMap { p in store.todayCompletion(p).map { "《\(p.name)》已完成 \($0.done) / \($0.total)" } }
+            a.informativeText = lines.joined(separator: "\n") + "\n\n要不要做完再休息？如果还是要顺延，已经打的勾会保留，跟着这一天挪到明天。"
+            a.addButton(withTitle: "做完再休息")
+            a.addButton(withTitle: "仍要顺延")
+            NSApp.activate(ignoringOtherApps: true)
+            if a.runModal() == .alertSecondButtonReturn { go += ask }
+        }
+        for p in go { store.rest(p.id) }
     }
 
     static func confirmDelete(_ plan: Plan) {

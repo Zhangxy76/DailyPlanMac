@@ -180,7 +180,8 @@ struct TodaySummaryView: View {
 
     struct Item: Identifiable {
         let plan: Plan
-        let day: PlanDay
+        let day: PlanDay           // 休息中时是明天要学的那天
+        var resting = false
         var id: UUID { plan.id }
     }
 
@@ -203,7 +204,7 @@ struct TodaySummaryView: View {
                 .disabled(onOpenToday == nil)
                 .help("只看今天要做的")
                 ForEach(items) { item in
-                    BookToday(plan: item.plan, day: item.day, onOpen: { onOpen(item.plan) })
+                    BookToday(plan: item.plan, day: item.day, onOpen: { onOpen(item.plan) }, resting: item.resting)
                     if item.id != items.last?.id { Divider() }
                 }
             }
@@ -216,8 +217,11 @@ struct TodaySummaryView: View {
     /// 所有在学的书今天那一天
     static func items(_ store: PlanStore) -> [Item] {
         store.plans.filter { !$0.archived }.compactMap { p in
-            if case .active(let d) = store.state(for: p) { return Item(plan: p, day: d) }
-            return nil
+            switch store.state(for: p) {
+            case .active(let d): return Item(plan: p, day: d)
+            case .rest(let d): return Item(plan: p, day: d, resting: true)
+            default: return nil
+            }
         }
     }
 
@@ -228,6 +232,8 @@ struct TodaySummaryView: View {
         let day: PlanDay
         let onOpen: () -> Void
         var showNoteDot = false        // “今天要做”页：书名右边显示备注圆点
+        var resting = false            // 这本书今天休息
+        var showRestButton = false     // “今天要做”页：每本书能单独休息 / 取消休息
         @State private var showLearn = false
         @State private var showLeet = false
 
@@ -237,7 +243,7 @@ struct TodaySummaryView: View {
                     Button(action: onOpen) {
                         HStack(spacing: 4) {
                             Text(plan.name).font(.subheadline.bold()).lineLimit(1)
-                            Text("· Day \(day.day)").font(.caption).foregroundStyle(.secondary)
+                            Text(resting ? "· 今天休息" : "· Day \(day.day)").font(.caption).foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                         }
                         .contentShape(Rectangle())
@@ -251,12 +257,26 @@ struct TodaySummaryView: View {
                             .help("已连续打卡 \(store.streak(plan)) 天")
                     }
                     if showNoteDot { BookNoteDot(plan: plan) }
+                    if showRestButton {
+                        if resting {
+                            Button("取消休息") { PlanStore.shared.cancelRest(plan.id) }
+                                .font(.caption).buttonStyle(.borderless)
+                                .help("恢复原计划：明天起的每一天挪回来一天")
+                        } else if store.canRest(plan) {
+                            Button { PlanActions.rest([plan]) } label: { Label("休息", systemImage: "cup.and.saucer") }
+                                .font(.caption).buttonStyle(.borderless)
+                                .help("这本书今天休息：今天和后面的计划都往后挪一天，不算断签")
+                        }
+                    }
                     Button { AppDelegate.shared.openBookWindow(plan.id) } label: {
                         Image(systemName: "macwindow.badge.plus")
                     }
                     .buttonStyle(.borderless)
                     .help("在新窗口打开这本书")
                 }
+                if resting {
+                    RestNote(plan: plan, next: day)
+                } else {
                 // 点具体事项看详情（和书里一样），点上面的书名才进到书里
                 CheckRow(checked: store.binding(plan, day.date, \.learn),
                          text: "学什么：\(day.learnTopic)", review: !day.needsReview.isEmpty) { showLearn = true }
@@ -268,6 +288,25 @@ struct TodaySummaryView: View {
                 }
                 // 临时 / 重复任务：点名字修改，⋯ 里能改、删（重复任务会问只改今天还是以后都改）
                 TaskSection(plan: plan, date: day.date)
+                }
+            }
+        }
+    }
+}
+
+/// 休息中的那一行：今天休息、明天继续哪天
+struct RestNote: View {
+    @EnvironmentObject var store: PlanStore
+    let plan: Plan
+    let next: PlanDay
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "cup.and.saucer.fill").foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("今天休息，连续打卡不会断").font(.callout)
+                Text("明天 \(DateUtil.short(next.date)) 继续 Day \(next.day)：\(next.learnTopic)")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -282,8 +321,10 @@ struct TodayAllView: View {
 
     var body: some View {
         let items = TodaySummaryView.items(store)
-        let total = items.reduce(0) { n, i in n + 1 + (i.day.leetcode.isEmpty ? 0 : 1) + store.tasks(i.plan, i.day.date).count }
-        let done = items.reduce(0) { n, i in
+        let working = items.filter { !$0.resting }
+        let restable = items.filter { store.canRest($0.plan) }
+        let total = working.reduce(0) { n, i in n + 1 + (i.day.leetcode.isEmpty ? 0 : 1) + store.tasks(i.plan, i.day.date).count }
+        let done = working.reduce(0) { n, i in
             let p = store.progress(i.plan, i.day.date)
             return n + (p.learn ? 1 : 0) + (!i.day.leetcode.isEmpty && p.leetcode ? 1 : 0)
                 + store.tasks(i.plan, i.day.date).filter(\.done).count
@@ -300,7 +341,20 @@ struct TodayAllView: View {
                     PinButton()
                 }
                 .buttonStyle(.borderless)
-                Text("今天要做").font(.title3.bold())
+                HStack(alignment: .firstTextBaseline) {
+                    Text("今天要做").font(.title3.bold())
+                    Spacer()
+                    if !restable.isEmpty {
+                        Button { PlanActions.rest(restable.map(\.plan)) } label: { Label("今日休息", systemImage: "cup.and.saucer") }
+                            .help("所有在学的书今天都休息：今天和后面的计划往后挪一天，不算断签")
+                    } else if items.contains(where: \.resting) {
+                        Button { items.filter(\.resting).forEach { store.cancelRest($0.plan.id) } } label: {
+                            Label("取消休息", systemImage: "arrow.uturn.backward")
+                        }
+                        .help("恢复原计划")
+                    }
+                }
+                .buttonStyle(.borderless)
                 HStack {
                     Text(DateUtil.display(store.today))
                     Spacer()
@@ -327,7 +381,7 @@ struct TodayAllView: View {
                     }
                     ForEach(items) { item in
                         TodaySummaryView.BookToday(plan: item.plan, day: item.day, onOpen: { onOpen(item.plan) },
-                                                   showNoteDot: true)
+                                                   showNoteDot: true, resting: item.resting, showRestButton: true)
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
