@@ -24,6 +24,11 @@ final class WindowSettings: ObservableObject {
     @Published var translucent: Bool {
         didSet { UserDefaults.standard.set(translucent, forKey: "translucent"); changed.send() }
     }
+    /// 玻璃底下要不要加深色：0 不加（系统原样，默认）、1 加一点、2 再深一些。背后是亮色窗口时可以加深，字更清楚
+    @Published var glassLevel: Int {
+        didSet { UserDefaults.standard.set(glassLevel, forKey: "glassLevel"); changed.send() }
+    }
+    static let glassLevelNames = ["系统原样（像小组件）", "加一点深色", "再深一些（亮色背景也看得清）"]
     /// 书架顶部显示“今天要做”汇总（所有在学的书的今天）
     @Published var showTodaySummary: Bool {
         didSet { UserDefaults.standard.set(showTodaySummary, forKey: "showTodaySummary") }
@@ -46,6 +51,7 @@ final class WindowSettings: ObservableObject {
         allowAPI = UserDefaults.standard.bool(forKey: "allowAPI")
         showTodaySummary = UserDefaults.standard.bool(forKey: "showTodaySummary")
         translucent = UserDefaults.standard.bool(forKey: "translucent")
+        glassLevel = UserDefaults.standard.object(forKey: "glassLevel") as? Int ?? 0
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
@@ -68,7 +74,8 @@ enum LoginItem {
 /// 能接收键盘输入的浮动面板
 final class PlanPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    /// 半透明（小组件样式）时不当“主窗口”：一变成当前窗口，系统就把玻璃切成全透的样子
+    override var canBecomeMain: Bool { !WindowSettings.shared.translucent }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -164,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let size = NSSize(width: 360, height: 520)
         let p = PlanPanel(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false)
         p.title = title
         p.titleVisibility = .hidden
@@ -252,6 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let g = NSGlassEffectView()
             g.style = .clear
             g.cornerRadius = 22
+            // 点住、拖动窗口时不要切成“按下去”的玻璃效果，保持和平时一样
+            if #available(macOS 27.0, *) { g.effectIsInteractive = false }
             return g
         }
         let v = NSVisualEffectView()
@@ -265,15 +274,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// 半透明（清透玻璃、白字、不显示左上角三个按钮）/ 不透明（原来的样子）
+    // 两种样子都带 nonactivatingPanel：点窗口不会抢走正在用的 App（这个只能在创建窗口时设，所以一直带着）
+    private static let titledMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel]
+    /// 半透明时不要系统窗框：带标题栏的窗口被点中时，系统会在外面加一层自己的玻璃窗框，看起来整个变成玻璃。
+    /// 小组件没有窗框，所以这里也去掉（照样能拖动、调大小、打字）
+    private static let glassMask: NSWindow.StyleMask = [.borderless, .resizable, .nonactivatingPanel]
+
     private func applyLook(to p: PlanPanel) {
         let on = WindowSettings.shared.translucent
+        let frame = p.frame
+        let mask = on ? Self.glassMask : Self.titledMask
+        if p.styleMask != mask {
+            p.styleMask = mask
+            if !on {
+                p.titleVisibility = .hidden
+                p.titlebarAppearsTransparent = true
+            }
+            p.setFrame(frame, display: true)      // 换窗框时位置和大小不变
+        }
+        p.isMovableByWindowBackground = true
+        p.hasShadow = true
+        // 小组件样式：只有点到输入框才接收键盘；点按钮、打勾、拖动都不会变成当前窗口，玻璃保持小组件的样子
+        p.becomesKeyOnlyIfNeeded = on
+        if on, p.isKeyWindow { p.resignKey() }
         p.isOpaque = !on
         p.backgroundColor = on ? .clear : .windowBackgroundColor
         p.appearance = on ? NSAppearance(named: .darkAqua) : nil     // 白字，跟系统小组件一样
         for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             p.standardWindowButton(b)?.isHidden = on
         }
-        p.contentView?.subviews.first { $0.identifier == Self.glassID }?.isHidden = !on
+        if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
+            glass.isHidden = !on
+            // 玻璃底下加一层深色：清透玻璃本身没有底色，背后一亮白字就看不清
+            let alpha: CGFloat = [0, 0.28, 0.5][max(0, min(2, WindowSettings.shared.glassLevel))]
+            let tint = NSColor(white: 0.08, alpha: alpha)
+            if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
+                g.tintColor = tint
+            } else {
+                glass.wantsLayer = true
+                glass.layer?.backgroundColor = tint.cgColor
+            }
+        }
         p.invalidateShadow()
     }
 

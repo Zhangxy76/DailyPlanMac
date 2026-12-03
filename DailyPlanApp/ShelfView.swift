@@ -159,6 +159,11 @@ struct AppMenuItems: View {
         Toggle("在程序坞显示", isOn: $settings.showInDock)
         Toggle("书架顶部显示“今天要做”", isOn: $settings.showTodaySummary)
         Toggle("半透明背景（像桌面小组件）", isOn: $settings.translucent)
+        if settings.translucent {
+            Picker("玻璃底色", selection: $settings.glassLevel) {
+                ForEach(0..<3, id: \.self) { Text(WindowSettings.glassLevelNames[$0]).tag($0) }
+            }
+        }
         Toggle("允许 AI / 外部程序操控（MCP）", isOn: $settings.allowAPI)
         Toggle("复习 / 重做提醒发系统通知", isOn: Binding(
             get: { UserDefaults.standard.bool(forKey: "reviewNotify") },

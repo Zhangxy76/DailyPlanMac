@@ -49,7 +49,7 @@ struct ContentView: View {
                 BookPages(plan: plan, page: $page, standalone: false, home: home)
             }
         }
-        .padding(.top, 4)
+        .padding(.top, settings.translucent ? 16 : 4)     // 无边框时没有标题栏，顶部多留点，避开大圆角
         .background {
             Button("") { NSApp.terminate(nil) }.keyboardShortcut("q").hidden()
         }
@@ -104,6 +104,7 @@ struct BookPages: View {
 /// 单独弹出的窗口：固定显示一本书
 struct BookWindowView: View {
     @EnvironmentObject var store: PlanStore
+    @EnvironmentObject var settings: WindowSettings
     let planID: UUID
     @State private var page: Page = .today
 
@@ -116,7 +117,7 @@ struct BookWindowView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.top, 4)
+        .padding(.top, settings.translucent ? 16 : 4)     // 无边框时没有标题栏，顶部多留点，避开大圆角
         .frame(minWidth: 300, minHeight: 360)
         .background(WindowBackground())
     }
