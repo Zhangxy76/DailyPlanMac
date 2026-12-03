@@ -260,7 +260,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             g.style = .clear
             g.cornerRadius = 22
             // 点住、拖动窗口时不要切成“按下去”的玻璃效果，保持和平时一样
-            if #available(macOS 27.0, *) { g.effectIsInteractive = false }
+            // effectIsInteractive 是 macOS 27 才有的属性，旧版 Xcode 的 SDK 里没有；用运行时判断的写法，新旧 Xcode 都能编译
+            let setter = NSSelectorFromString("setEffectIsInteractive:")
+            if g.responds(to: setter) { g.setValue(false, forKey: "effectIsInteractive") }
             return g
         }
         let v = NSVisualEffectView()
