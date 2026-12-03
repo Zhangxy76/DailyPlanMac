@@ -54,7 +54,7 @@ struct ContentView: View {
             Button("") { NSApp.terminate(nil) }.keyboardShortcut("q").hidden()
         }
         .frame(minWidth: 300, minHeight: 360)
-        .background(.regularMaterial)
+        .background(WindowBackground())
         .onChange(of: store.plans.map(\.id)) { _, ids in
             // 当前这本书被删了 → 回书架
             if let id = store.currentPlanID, !ids.contains(id) { page = .shelf }
@@ -118,7 +118,7 @@ struct BookWindowView: View {
         }
         .padding(.top, 4)
         .frame(minWidth: 300, minHeight: 360)
-        .background(.regularMaterial)
+        .background(WindowBackground())
     }
 }
 
@@ -670,5 +670,13 @@ enum PlanActions {
         a.alertStyle = .warning
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertFirstButtonReturn { PlanStore.shared.deletePlan(plan.id) }
+    }
+}
+
+/// 窗口底色：半透明时交给系统毛玻璃（透出桌面），不透明时就是原来的样子
+struct WindowBackground: View {
+    @EnvironmentObject var settings: WindowSettings
+    var body: some View {
+        if settings.translucent { Color.clear } else { Rectangle().fill(.regularMaterial) }
     }
 }

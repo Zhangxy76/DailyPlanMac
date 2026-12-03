@@ -20,6 +20,10 @@ final class WindowSettings: ObservableObject {
         didSet { UserDefaults.standard.set(desktopMode, forKey: "desktopMode"); changed.send() }
     }
     /// 在程序坞显示图标（默认显示；关掉就只在菜单栏，像小组件一样）
+    /// 半透明背景：像 Mac 桌面小组件一样能透出后面的桌面（关掉就是原来不透明的样子）
+    @Published var translucent: Bool {
+        didSet { UserDefaults.standard.set(translucent, forKey: "translucent"); changed.send() }
+    }
     /// 书架顶部显示“今天要做”汇总（所有在学的书的今天）
     @Published var showTodaySummary: Bool {
         didSet { UserDefaults.standard.set(showTodaySummary, forKey: "showTodaySummary") }
@@ -41,6 +45,7 @@ final class WindowSettings: ObservableObject {
                                                   "showTodaySummary": true, "allowAPI": true])
         allowAPI = UserDefaults.standard.bool(forKey: "allowAPI")
         showTodaySummary = UserDefaults.standard.bool(forKey: "showTodaySummary")
+        translucent = UserDefaults.standard.bool(forKey: "translucent")
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
@@ -169,10 +174,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.isReleasedWhenClosed = false
         p.minSize = NSSize(width: 300, height: 360)
         p.delegate = self
-        p.contentView = NSHostingView(
+        // 最底下一层是毛玻璃（半透明时透出桌面），上面放 SwiftUI 界面
+        let glass = NSVisualEffectView()
+        glass.material = .popover
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        let host = NSHostingView(
             rootView: root
                 .environmentObject(PlanStore.shared)
                 .environmentObject(WindowSettings.shared))
+        host.frame = glass.bounds
+        host.autoresizingMask = [.width, .height]
+        glass.addSubview(host)
+        p.contentView = glass
+        applyLook(to: p)
 
         // 位置：记住用户拖到的位置；第一次默认放右上角（单独窗口往左错开，不叠在主窗口上）
         if !p.setFrameUsingName(autosave) {
@@ -223,8 +238,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applyMode() {
-        for p in allPanels { applyMode(to: p) }
+        for p in allPanels { applyMode(to: p); applyLook(to: p) }
         rebuildMenu()
+    }
+
+    /// 半透明 / 不透明
+    private func applyLook(to p: PlanPanel) {
+        let on = WindowSettings.shared.translucent
+        p.isOpaque = !on
+        p.backgroundColor = on ? .clear : .windowBackgroundColor
+        (p.contentView as? NSVisualEffectView)?.state = on ? .active : .inactive
+        (p.contentView as? NSVisualEffectView)?.isEmphasized = false
+        p.invalidateShadow()
     }
 
     /// 钉住 / 普通 / 桌面模式对所有窗口（主窗口 + 单独的书窗口）一起生效
@@ -318,6 +343,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dock.state = WindowSettings.shared.showInDock ? .on : .off
         menu.addItem(dock)
 
+        let glassItem = NSMenuItem(title: "半透明背景（像桌面小组件）", action: #selector(menuGlass), keyEquivalent: "")
+        glassItem.state = WindowSettings.shared.translucent ? .on : .off
+        menu.addItem(glassItem)
+
         let desk = NSMenuItem(title: "桌面模式（贴在桌面上）", action: #selector(menuDesktop), keyEquivalent: "")
         desk.state = WindowSettings.shared.desktopMode ? .on : .off
         menu.addItem(desk)
@@ -349,6 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func menuPin() { WindowSettings.shared.pinned.toggle() }
     @objc private func menuDock() { WindowSettings.shared.showInDock.toggle() }
+    @objc private func menuGlass() { WindowSettings.shared.translucent.toggle() }
     @objc private func menuDesktop() { WindowSettings.shared.desktopMode.toggle() }
 
     // MARK: - 导入 / 编辑用的独立窗口

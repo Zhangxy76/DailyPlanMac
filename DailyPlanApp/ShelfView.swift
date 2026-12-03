@@ -158,6 +158,7 @@ struct AppMenuItems: View {
         Toggle("桌面模式（贴在桌面上）", isOn: $settings.desktopMode)
         Toggle("在程序坞显示", isOn: $settings.showInDock)
         Toggle("书架顶部显示“今天要做”", isOn: $settings.showTodaySummary)
+        Toggle("半透明背景（像桌面小组件）", isOn: $settings.translucent)
         Toggle("允许 AI / 外部程序操控（MCP）", isOn: $settings.allowAPI)
         Toggle("复习 / 重做提醒发系统通知", isOn: Binding(
             get: { UserDefaults.standard.bool(forKey: "reviewNotify") },
