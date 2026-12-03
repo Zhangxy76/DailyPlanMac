@@ -76,6 +76,22 @@ final class PlanPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     /// 半透明（小组件样式）时不当“主窗口”：一变成当前窗口，系统就把玻璃切成全透的样子
     override var canBecomeMain: Bool { !WindowSettings.shared.translucent }
+
+    // 半透明时：不管点没点中，玻璃都按“没被点中”的磨砂样子画。
+    // 系统会在窗口被点中（变成当前窗口）时把玻璃切成清透的样子，这几个是系统问“要不要画成点中样子”的地方。
+    // 不透明模式照原样交给系统。这些是系统内部的问法，以后系统不再问了也只是不起作用，不会出错。
+    @objc func _hasActiveAppearance() -> Bool { lookAnswer("_hasActiveAppearance") }
+    @objc func _hasKeyAppearance() -> Bool { lookAnswer("_hasKeyAppearance") }
+    @objc func _hasMainAppearance() -> Bool { lookAnswer("_hasMainAppearance") }
+
+    private func lookAnswer(_ name: String) -> Bool {
+        if WindowSettings.shared.translucent { return false }
+        // 不透明：调用系统原本的做法
+        let sel = NSSelectorFromString(name)
+        guard let m = class_getInstanceMethod(NSPanel.self, sel) else { return isKeyWindow }
+        typealias Original = @convention(c) (AnyObject, Selector) -> Bool
+        return unsafeBitCast(method_getImplementation(m), to: Original.self)(self, sel)
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
