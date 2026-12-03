@@ -174,19 +174,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.isReleasedWhenClosed = false
         p.minSize = NSSize(width: 300, height: 360)
         p.delegate = self
-        // 最底下一层是毛玻璃（半透明时透出桌面），上面放 SwiftUI 界面
-        let glass = NSVisualEffectView()
-        glass.material = .popover
-        glass.blendingMode = .behindWindow
-        glass.state = .active
+        // 最底下一层是玻璃（半透明时显示，像桌面小组件），上面放 SwiftUI 界面
+        let container = NSView()
+        let glass = Self.makeGlass()
+        glass.frame = container.bounds
+        glass.autoresizingMask = [.width, .height]
+        glass.identifier = Self.glassID
+        container.addSubview(glass)
         let host = NSHostingView(
             rootView: root
                 .environmentObject(PlanStore.shared)
                 .environmentObject(WindowSettings.shared))
-        host.frame = glass.bounds
+        host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
-        glass.addSubview(host)
-        p.contentView = glass
+        container.addSubview(host)
+        p.contentView = container
         applyLook(to: p)
 
         // 位置：记住用户拖到的位置；第一次默认放右上角（单独窗口往左错开，不叠在主窗口上）
@@ -242,13 +244,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rebuildMenu()
     }
 
-    /// 半透明 / 不透明
+    private static let glassID = NSUserInterfaceItemIdentifier("DailyPlanGlass")
+
+    /// 玻璃：macOS 26 起用系统的“清透玻璃”（和桌面小组件一样），更早的系统退回深色毛玻璃
+    private static func makeGlass() -> NSView {
+        if #available(macOS 26.0, *) {
+            let g = NSGlassEffectView()
+            g.style = .clear
+            g.cornerRadius = 22
+            return g
+        }
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.wantsLayer = true
+        v.layer?.cornerRadius = 22
+        v.layer?.masksToBounds = true
+        return v
+    }
+
+    /// 半透明（清透玻璃、白字、不显示左上角三个按钮）/ 不透明（原来的样子）
     private func applyLook(to p: PlanPanel) {
         let on = WindowSettings.shared.translucent
         p.isOpaque = !on
         p.backgroundColor = on ? .clear : .windowBackgroundColor
-        (p.contentView as? NSVisualEffectView)?.state = on ? .active : .inactive
-        (p.contentView as? NSVisualEffectView)?.isEmphasized = false
+        p.appearance = on ? NSAppearance(named: .darkAqua) : nil     // 白字，跟系统小组件一样
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            p.standardWindowButton(b)?.isHidden = on
+        }
+        p.contentView?.subviews.first { $0.identifier == Self.glassID }?.isHidden = !on
         p.invalidateShadow()
     }
 
