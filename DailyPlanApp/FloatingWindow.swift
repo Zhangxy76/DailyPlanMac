@@ -105,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var bookPanels: [UUID: PlanPanel] = [:]
     private var allPanels: [PlanPanel] { [panel].compactMap { $0 } + bookPanels.values }
     private var dayTimer: Timer?
+    /// 因为别的 App 全屏而临时藏起来的窗口（退出全屏后再放回来；你自己关掉的不在这里，不会被放回来）
+    private var hiddenForFullScreen = Set<ObjectIdentifier>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -136,6 +138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !UserDefaults.standard.bool(forKey: "loginItemUserDisabled") {
             LoginItem.set(true)
         }
+
+        // 别的 App 全屏（比如看视频）时把窗口藏起来，退出全屏再放回来
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(spaceChanged),
+            name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
 
         // 过了零点自动换到新的一天
         dayTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
@@ -247,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func closeBookWindow(_ id: UUID) {
         guard let p = bookPanels.removeValue(forKey: id) else { return }
+        hiddenForFullScreen.remove(ObjectIdentifier(p))
         p.delegate = nil
         p.close()
         saveOpenBooks()
@@ -339,12 +347,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 钉住 / 普通 / 桌面模式对所有窗口（主窗口 + 单独的书窗口）一起生效
     private func applyMode(to panel: PlanPanel) {
         switch WindowSettings.shared.mode {
+        // 不带 fullScreenAuxiliary。光这样还不够：在每个桌面都显示的窗口仍会出现在全屏画面上，所以另外在 spaceChanged 里全屏时藏起来
         case .pinned:
             panel.level = .floating
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
         case .normal:
             panel.level = .normal
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
         case .desktop:
             // 贴在桌面上：放在 Finder 桌面图标那层的上面一层（还能点、能打字），
             // 但仍低于所有普通窗口，打开别的窗口会盖住它。
@@ -375,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func showPanel() {
+        hiddenForFullScreen.remove(ObjectIdentifier(panel))   // 全屏时你主动叫出来，就让它显示
         PlanStore.shared.refreshToday()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -390,6 +400,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return false
         }
         return true
+    }
+
+    // MARK: - 全屏时藏起来
+
+    @objc private func spaceChanged() {
+        for p in allPanels {
+            let id = ObjectIdentifier(p)
+            if FullScreenSpace.isActive(on: p.screen) {
+                if p.isVisible { p.orderOut(nil); hiddenForFullScreen.insert(id) }
+            } else if hiddenForFullScreen.contains(id) {
+                hiddenForFullScreen.remove(id)
+                p.orderFrontRegardless()
+            }
+        }
     }
 
     // MARK: - 菜单栏图标
@@ -485,5 +509,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         extraWindows.append(w)
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// 判断某块屏幕现在是不是别的 App 的全屏画面。
+/// 窗口设成“在每个桌面都显示”，系统也把全屏画面当成一个桌面，所以要自己判断。
+/// 用的是系统内部记录的“当前桌面类型”（4 = 全屏）；以后系统不提供了，就当作不是全屏，窗口照常显示。
+enum FullScreenSpace {
+    private typealias MainConnection = @convention(c) () -> Int32
+    private typealias CopySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
+
+    static func isActive(on screen: NSScreen?) -> Bool {
+        let h = dlopen(nil, RTLD_NOW)
+        guard let a = dlsym(h, "CGSMainConnectionID"), let b = dlsym(h, "CGSCopyManagedDisplaySpaces"),
+              let displays = unsafeBitCast(b, to: CopySpaces.self)(unsafeBitCast(a, to: MainConnection.self)())?
+                .takeRetainedValue() as? [[String: Any]] else { return false }
+        func isFull(_ d: [String: Any]) -> Bool {
+            ((d["Current Space"] as? [String: Any])?["type"] as? Int) == 4
+        }
+        // 找窗口所在那块屏幕；找不到（或所有屏幕共用桌面）就看任意一块
+        if let screen, let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+           let cf = CGDisplayCreateUUIDFromDisplayID(num)?.takeRetainedValue(),
+           let uuid = CFUUIDCreateString(nil, cf) as String?,
+           let d = displays.first(where: { ($0["Display Identifier"] as? String)?.caseInsensitiveCompare(uuid) == .orderedSame }) {
+            return isFull(d)
+        }
+        return displays.contains(where: isFull)
     }
 }
