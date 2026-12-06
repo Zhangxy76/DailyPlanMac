@@ -181,6 +181,7 @@ struct DayProgress: Codable, Hashable {
     var mostImportant = ""            // 今天最重要的一件事
     var myNote = ""                   // 自己补的今天任务 / 备注
     var skipped = false               // 断档提示里选了“跳过”
+    var carriedTo = ""                // 没打卡的这天选了“加到今天”：加到了哪天（那天之后没做完的话也一直显示）
     var redone: [String] = []         // 这天计划里要重做的力扣（如 Day 30 的 1 / 20 / 704），做出来的题号
     var extraTasks: [ExtraTask] = []  // 这天临时加的任务（仅这一天）
     var recurringDone: [String] = []  // 这天打了勾的重复任务 id
@@ -190,7 +191,7 @@ struct DayProgress: Codable, Hashable {
 
     var isEmpty: Bool { !learn && !leetcode && mostImportant.isEmpty && myNote.isEmpty }
 
-    enum CodingKeys: String, CodingKey { case learn, leetcode, mostImportant, myNote, skipped, redone, extraTasks, recurringDone, overrides, topThing }
+    enum CodingKeys: String, CodingKey { case learn, leetcode, mostImportant, myNote, skipped, carriedTo, redone, extraTasks, recurringDone, overrides, topThing }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -201,6 +202,7 @@ struct DayProgress: Codable, Hashable {
             ?? c.decodeIfPresent(String.self, forKey: .topThing) ?? ""
         myNote = try c.decodeIfPresent(String.self, forKey: .myNote) ?? ""
         skipped = try c.decodeIfPresent(Bool.self, forKey: .skipped) ?? false
+        carriedTo = try c.decodeIfPresent(String.self, forKey: .carriedTo) ?? ""
         redone = try c.decodeIfPresent([String].self, forKey: .redone) ?? []
         extraTasks = try c.decodeIfPresent([ExtraTask].self, forKey: .extraTasks) ?? []
         recurringDone = try c.decodeIfPresent([String].self, forKey: .recurringDone) ?? []
@@ -214,6 +216,7 @@ struct DayProgress: Codable, Hashable {
         try c.encode(mostImportant, forKey: .mostImportant)
         try c.encode(myNote, forKey: .myNote)
         try c.encode(skipped, forKey: .skipped)
+        if !carriedTo.isEmpty { try c.encode(carriedTo, forKey: .carriedTo) }
         try c.encode(redone, forKey: .redone)
         try c.encode(extraTasks, forKey: .extraTasks)
         try c.encode(recurringDone, forKey: .recurringDone)

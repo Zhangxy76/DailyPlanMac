@@ -320,6 +320,72 @@ final class PlanStore: ObservableObject {
         return true
     }
 
+    // MARK: - 没打卡的那天：顺延 / 加到今天
+
+    /// 今天这一天之前、连着没完成的几天（按日期从早到晚）。
+    /// 从今天往前数，碰到做完的、选过“跳过”或“加到今天”的就停。今天不是正常学习日（休息、空档）就不问。
+    func missedDays(_ plan: Plan) -> [PlanDay] {
+        guard case .active(let d) = state(for: plan), d.date == today else { return [] }
+        var out: [PlanDay] = []
+        var cur = d
+        while let y = dayBefore(cur, in: plan), y.date < today, !isComplete(plan, y) {
+            let p = progress(plan, y.date)
+            if p.skipped || !p.carriedTo.isEmpty { break }
+            out.insert(y, at: 0)
+            cur = y
+        }
+        return out
+    }
+
+    /// 顺延：最早没做完的那天挪到今天，后面每一天跟着往后挪；已经打的勾跟着走。没打卡照样算断签
+    @discardableResult
+    func postponeMissed(_ planID: UUID) -> Bool {
+        guard let p = plans.first(where: { $0.id == planID }), let first = missedDays(p).first else { return false }
+        var np = p
+        guard np.changeDate(of: first.id, to: today, shiftFollowing: true) else { return false }
+        updatePlan(np)
+        let t = today
+        // 今天原来那天（可能已经打了卡）挪到明天了：今天的打卡按挪过来的这天重新算
+        if let d = np.days.first(where: { $0.date == t }), !isComplete(np, d) {
+            mutate(np) { b in
+                b.checkins[t] = nil; b.hours[t] = nil
+                b.recomputeHours()
+            }
+        }
+        syncCheckin(np, t)
+        return true
+    }
+
+    /// 加到今天：计划不动，这几天没做完的事显示在今天，做完算补打卡
+    func carryMissedToToday(_ planID: UUID) {
+        guard let p = plans.first(where: { $0.id == planID }) else { return }
+        let t = today
+        let ms = missedDays(p)
+        guard !ms.isEmpty else { return }
+        mutate(p) { b in
+            for d in ms { b.days[d.date, default: DayProgress()].carriedTo = t }
+        }
+    }
+
+    /// 今天要一起做的“补”的那几天：今天加进来的（做完了也留着显示到今天结束），以前加进来还没做完的
+    func carriedDays(_ plan: Plan) -> [PlanDay] {
+        plan.days.filter { d in
+            guard d.date < today else { return false }
+            let c = progress(plan, d.date).carriedTo
+            guard !c.isEmpty else { return false }
+            return c == today || !isComplete(plan, d)
+        }
+    }
+
+    /// 不管它：保持原样（算没打卡，以后还能在总览里补）
+    func dismissMissed(_ planID: UUID) {
+        guard let p = plans.first(where: { $0.id == planID }) else { return }
+        let ms = missedDays(p)
+        mutate(p) { b in
+            for d in ms { b.days[d.date, default: DayProgress()].skipped = true }
+        }
+    }
+
     // MARK: - 打卡
 
     /// 打勾变了之后同步打卡：

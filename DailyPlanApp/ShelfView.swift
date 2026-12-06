@@ -288,6 +288,7 @@ struct TodaySummaryView: View {
                 if resting {
                     RestNote(plan: plan, next: day)
                 } else {
+                MissedPrompt(plan: plan, compact: true)
                 // 点具体事项看详情（和书里一样），点上面的书名才进到书里
                 CheckRow(checked: store.binding(plan, day.date, \.learn),
                          text: "学什么：\(day.learnTopic)", review: !day.needsReview.isEmpty) { showLearn = true }
@@ -299,6 +300,7 @@ struct TodaySummaryView: View {
                 }
                 // 临时 / 重复任务：点名字修改，⋯ 里能改、删（重复任务会问只改今天还是以后都改）
                 TaskSection(plan: plan, date: day.date)
+                CarriedDays(plan: plan)
                 }
             }
         }
@@ -337,11 +339,17 @@ struct TodayAllView: View {
         let items = TodaySummaryView.items(store)
         let working = items.filter { !$0.resting }
         let restable = items.filter { store.canRest($0.plan) }
+        // 加到今天的“补”的那几天也算进今天的进度
+        let carried = working.flatMap { i in store.carriedDays(i.plan).map { (i.plan, $0) } }
         let total = working.reduce(0) { n, i in n + 1 + (i.day.leetcode.isEmpty ? 0 : 1) + store.tasks(i.plan, i.day.date).count }
+            + carried.reduce(0) { n, c in n + 1 + (c.1.leetcode.isEmpty ? 0 : 1) }
         let done = working.reduce(0) { n, i in
             let p = store.progress(i.plan, i.day.date)
             return n + (p.learn ? 1 : 0) + (!i.day.leetcode.isEmpty && p.leetcode ? 1 : 0)
                 + store.tasks(i.plan, i.day.date).filter(\.done).count
+        } + carried.reduce(0) { n, c in
+            let p = store.progress(c.0, c.1.date)
+            return n + (p.learn ? 1 : 0) + (!c.1.leetcode.isEmpty && p.leetcode ? 1 : 0)
         }
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {

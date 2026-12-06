@@ -246,17 +246,13 @@ struct BookHeader: View {
 struct TodayView: View {
     @EnvironmentObject var store: PlanStore
     let plan: Plan
-    @State private var catchUp: PlanDay?
 
     var body: some View {
         let state = store.state(for: plan)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 BookNoteCard(plan: plan)
-                if case .active(let today) = state, let y = store.dayBefore(today, in: plan),
-                   !store.isComplete(plan, y), !store.progress(plan, y.date).skipped {
-                    MissedBanner(plan: plan, yesterday: y) { catchUp = y }
-                }
+                MissedPrompt(plan: plan)
                 if case .finished = state {
                     Text("计划已结束：一共完成 \(store.completedCount(plan)) / \(plan.days.count) 天")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -272,6 +268,7 @@ struct TodayView: View {
                     StudyTimerView()
                 } else if let day = state.day {
                     DayDetail(plan: plan, day: day)
+                    CarriedDays(plan: plan)
                     StudyTimerView()
                     DueList(plan: plan, day: day)
                     if case .active = state, let t = store.dayAfter(day, in: plan) {
@@ -283,37 +280,94 @@ struct TodayView: View {
             }
             .padding(12)
         }
-        .sheet(item: $catchUp) { y in
-            VStack(alignment: .leading) {
-                HStack {
-                    Text("补 Day \(y.day) · \(DateUtil.display(y.date))").font(.headline)
+    }
+}
+
+/// 发现之前有没打卡的天：问一句要顺延，还是加到今天一起做
+struct MissedPrompt: View {
+    @EnvironmentObject var store: PlanStore
+    let plan: Plan
+    var compact = false            // “今天要做”页里用小一点的
+
+    var body: some View {
+        let ms = store.missedDays(plan)
+        if let first = ms.first, let last = ms.last {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                    Text(ms.count == 1
+                         ? "\(Self.when(first.date, store.today)) Day \(first.day) 没打卡"
+                         : "Day \(first.day)–\(last.day) 这 \(ms.count) 天没打卡")
+                        .font(compact ? .caption : .callout)
                     Spacer()
-                    Button("完成") { catchUp = nil }.keyboardShortcut(.defaultAction)
+                    Button { store.dismissMissed(plan.id) } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).font(.caption).foregroundStyle(.secondary)
+                        .help("先不管：保持原样，算没打卡（以后还能在总览里补）")
                 }
-                ScrollView { DayDetail(plan: plan, day: y) }
+                HStack(spacing: 8) {
+                    Button { store.postponeMissed(plan.id) } label: { Label("顺延", systemImage: "calendar.badge.clock") }
+                        .help("Day \(first.day) 挪到今天做，后面每一天都往后挪；已经打的勾跟着走")
+                    Button { store.carryMissedToToday(plan.id) } label: { Label("加到今天", systemImage: "plus.circle") }
+                        .help("计划不动，没做完的事加到今天一起做，做完算补打卡")
+                }
+                .controlSize(.small)
+                Text("没打卡的那天连续打卡会中断；顺延和加到今天都不会丢已经打的勾")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
-            .padding()
-            .frame(width: 340, height: 420)
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    static func when(_ date: String, _ today: String) -> String {
+        date == DateUtil.adding(days: -1, to: today) ? "昨天" : DateUtil.short(date)
+    }
+}
+
+/// 加到今天的那几天：在今天下面一起显示，打勾就是补
+struct CarriedDays: View {
+    @EnvironmentObject var store: PlanStore
+    let plan: Plan
+
+    var body: some View {
+        let days = store.carriedDays(plan)
+        if !days.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(days) { d in CarriedDayRows(plan: plan, day: d) }
+            }
         }
     }
 }
 
-struct MissedBanner: View {
+struct CarriedDayRows: View {
     @EnvironmentObject var store: PlanStore
     let plan: Plan
-    let yesterday: PlanDay
-    let onCatchUp: () -> Void
+    let day: PlanDay
+    @State private var showLearn = false
+    @State private var showLeet = false
 
     var body: some View {
-        HStack {
-            Text("昨天 Day \(yesterday.day) 没完成，要补吗？").font(.caption)
-            Spacer()
-            Button("补", action: onCatchUp).controlSize(.small)
-            Button("跳过") { store.binding(plan, yesterday.date, \.skipped).wrappedValue = true }
-                .controlSize(.small)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text("补 Day \(day.day)").font(.caption.bold())
+                Text("· \(DateUtil.short(day.date)) 的").font(.caption).foregroundStyle(.secondary)
+                if store.isComplete(plan, day) {
+                    Label("已补", systemImage: "checkmark").font(.caption).foregroundStyle(.green)
+                }
+            }
+            CheckRow(checked: store.binding(plan, day.date, \.learn),
+                     text: "学什么：\(day.learnTopic)", review: !day.needsReview.isEmpty) { showLearn = true }
+                .popover(isPresented: $showLearn, arrowEdge: .leading) { NoteCard(plan: plan, day: day) }
+            if !day.leetcode.isEmpty {
+                CheckRow(checked: store.binding(plan, day.date, \.leetcode),
+                         text: "力扣：\(day.leetcode.title)", review: false) { showLeet = true }
+                    .popover(isPresented: $showLeet, arrowEdge: .leading) { LeetCard(plan: plan, day: day) }
+            }
         }
         .padding(8)
-        .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
