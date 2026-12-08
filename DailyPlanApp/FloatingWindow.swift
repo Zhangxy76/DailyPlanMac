@@ -40,6 +40,10 @@ final class WindowSettings: ObservableObject {
     @Published var showInDock: Bool {
         didSet { UserDefaults.standard.set(showInDock, forKey: "showInDock"); dockChanged.send() }
     }
+    /// 今日便签窗口自己的固定方式（和计划窗口分开选）
+    @Published var noteMode: WindowMode {
+        didSet { UserDefaults.standard.set(noteMode.rawValue, forKey: "noteWindowMode"); changed.send() }
+    }
     let changed = PassthroughSubject<Void, Never>()
     let dockChanged = PassthroughSubject<Void, Never>()
 
@@ -55,6 +59,10 @@ final class WindowSettings: ObservableObject {
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
+        // 第一次用便签：跟计划窗口当时的固定方式一样，之后各管各的
+        let pinnedNow = UserDefaults.standard.bool(forKey: "pinned"), deskNow = UserDefaults.standard.bool(forKey: "desktopMode")
+        noteMode = WindowMode(rawValue: UserDefaults.standard.string(forKey: "noteWindowMode") ?? "")
+            ?? (deskNow ? .desktop : (pinnedNow ? .pinned : .normal))
     }
 }
 
@@ -103,7 +111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var extraWindows: [NSWindow] = []
     /// 单独弹出的书窗口：书 id → 窗口
     private var bookPanels: [UUID: PlanPanel] = [:]
-    private var allPanels: [PlanPanel] { [panel].compactMap { $0 } + bookPanels.values }
+    /// 今日便签的窗口（和主窗口一样能钉住、贴桌面、半透明）
+    private(set) var notePanel: PlanPanel?
+    private var allPanels: [PlanPanel] { [panel, notePanel].compactMap { $0 } + bookPanels.values }
     private var dayTimer: Timer?
     /// 因为别的 App 全屏而临时藏起来的窗口（退出全屏后再放回来；你自己关掉的不在这里，不会被放回来）
     private var hiddenForFullScreen = Set<ObjectIdentifier>()
@@ -114,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         makePanel()
         makeStatusItem()
         restoreBookWindows()
+        if UserDefaults.standard.bool(forKey: Self.noteOpenKey) { openNoteWindow() }   // 上次开着便签，接着开
         LocalAPI.shared.start()
 
         // 书被删了 → 关掉它的单独窗口
@@ -190,8 +201,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// 浮动窗口的公共做法：主窗口和每本书的单独窗口都用它
-    private func makeFloatingPanel<V: View>(title: String, autosave: String, offset: CGFloat, root: V) -> PlanPanel {
-        let size = NSSize(width: 360, height: 520)
+    private func makeFloatingPanel<V: View>(title: String, autosave: String, offset: CGFloat, root: V,
+                                            size: NSSize = NSSize(width: 360, height: 520)) -> PlanPanel {
         let p = PlanPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
@@ -250,6 +261,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         applyMode(to: p)
         p.orderFrontRegardless()
         saveOpenBooks()
+    }
+
+    // MARK: - 今日便签窗口
+
+    private static let noteOpenKey = "noteWindowOpen"
+
+    /// 点小花：打开便签窗口（已经开着就拿到前面来）
+    func openNoteWindow() {
+        if let p = notePanel {
+            hiddenForFullScreen.remove(ObjectIdentifier(p))
+            p.orderFrontRegardless()
+            return
+        }
+        let p = makeFloatingPanel(title: "今日便签", autosave: "DailyPlanNote", offset: 376,
+                                  root: DailyNoteWindowView(), size: NSSize(width: 340, height: 460))
+        p.minSize = NSSize(width: 280, height: 300)
+        notePanel = p
+        applyMode(to: p)
+        p.orderFrontRegardless()
+        UserDefaults.standard.set(true, forKey: Self.noteOpenKey)
+        rebuildMenu()
+    }
+
+    func closeNoteWindow() {
+        guard let p = notePanel else { return }
+        notePanel = nil
+        hiddenForFullScreen.remove(ObjectIdentifier(p))
+        p.delegate = nil
+        p.close()
+        UserDefaults.standard.set(false, forKey: Self.noteOpenKey)
+        rebuildMenu()
     }
 
     func closeBookWindow(_ id: UUID) {
@@ -346,7 +388,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// 钉住 / 普通 / 桌面模式对所有窗口（主窗口 + 单独的书窗口）一起生效
     private func applyMode(to panel: PlanPanel) {
-        switch WindowSettings.shared.mode {
+        // 便签窗口用自己的固定方式，其他窗口跟计划的设置
+        let mode = panel === notePanel ? WindowSettings.shared.noteMode : WindowSettings.shared.mode
+        switch mode {
         // 不带 fullScreenAuxiliary。光这样还不够：在每个桌面都显示的窗口仍会出现在全屏画面上，所以另外在 spaceChanged 里全屏时藏起来
         case .pinned:
             panel.level = .floating
@@ -394,6 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // 点关闭按钮只是藏起来，菜单栏图标能再叫出来
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender === panel { panel.orderOut(nil); return false }
+        if sender === notePanel { closeNoteWindow(); return false }
         // 单独的书窗口：真关掉，下次启动不再自动打开
         if let id = bookPanels.first(where: { $0.value === sender })?.key {
             closeBookWindow(id)
@@ -436,6 +481,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let show = NSMenuItem(title: panel?.isVisible == true ? "隐藏窗口" : "显示窗口",
                               action: #selector(menuToggle), keyEquivalent: "")
         menu.addItem(show)
+        let note = NSMenuItem(title: "今日便签", action: #selector(menuNote), keyEquivalent: "")
+        note.state = notePanel != nil ? .on : .off
+        menu.addItem(note)
         menu.addItem(.separator())
 
         let login = NSMenuItem(title: "开机启动", action: #selector(menuLogin), keyEquivalent: "")
@@ -478,6 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func menuToggle() { togglePanel() }
+    @objc private func menuNote() { notePanel != nil ? closeNoteWindow() : openNoteWindow() }
     @objc private func menuLogin() {
         let on = !LoginItem.isEnabled
         UserDefaults.standard.set(!on, forKey: "loginItemUserDisabled")

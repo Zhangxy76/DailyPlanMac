@@ -4,40 +4,49 @@ import AppKit
 // MARK: - “今天要做”旁边的小花 → 每日便签
 
 struct DailyNoteButton: View {
-    @State private var show = false
-
     var body: some View {
-        Button { show.toggle() } label: {
+        Button { AppDelegate.shared.openNoteWindow() } label: {
             Image(systemName: "camera.macro")
                 .foregroundStyle(.pink)
         }
         .buttonStyle(.borderless)
-        .help("今日便签：今天想做什么、随手记")
-        .popover(isPresented: $show, arrowEdge: .bottom) { DailyNotePopover() }
+        .help("今日便签：单独一个窗口，和这个窗口一样能钉住、放在桌面")
     }
 }
 
-struct DailyNotePopover: View {
+/// 便签的单独窗口
+struct DailyNoteWindowView: View {
+    @EnvironmentObject var settings: WindowSettings
+    var body: some View {
+        DailyNoteView(onClose: { AppDelegate.shared.closeNoteWindow() })
+            .padding(.top, settings.translucent ? 12 : 0)     // 无边框时顶部多留点，避开大圆角
+            .frame(minWidth: 280, minHeight: 300)
+            .background(WindowBackground())
+    }
+}
+
+struct DailyNoteView: View {
+    var onClose: (() -> Void)? = nil
     @EnvironmentObject var plans: PlanStore
     @ObservedObject private var notes = DailyNoteStore.shared
-    @State private var date = DateUtil.today()
     @StateObject private var editor = NoteEditorController()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            if date == plans.today, let c = notes.pendingCarryOver(today: plans.today) {
+            if let c = notes.pendingCarryOver(today: plans.today) {
                 CarryOverCard(from: c.date, items: c.items, today: plans.today)
             }
             FormatBar(editor: editor)
-            NoteEditor(controller: editor, date: date)
-                .frame(minHeight: 260)
+            NoteEditor(controller: editor, date: plans.today)
+                .frame(maxHeight: .infinity)
                 .padding(6)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
         }
         .padding(12)
-        .frame(width: 340, height: 440)
-        .onAppear { date = plans.today }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear { notes.prune(today: plans.today) }
+        .onChange(of: plans.today) { _, t in notes.prune(today: t) }      // 过了零点换成新的一张
     }
 
     private var header: some View {
@@ -45,19 +54,51 @@ struct DailyNotePopover: View {
             Image(systemName: "camera.macro").foregroundStyle(.pink)
             Text("今日便签").font(.headline)
             Spacer()
-            Button { date = DateUtil.adding(days: -1, to: date) } label: { Image(systemName: "chevron.left") }
-                .help("前一天")
-            Text(date == plans.today ? "今天" : DateUtil.display(date))
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(minWidth: 40)
-            Button { date = DateUtil.adding(days: 1, to: date) } label: { Image(systemName: "chevron.right") }
-                .disabled(date >= plans.today)
-                .help("后一天")
-            if date != plans.today {
-                Button("回到今天") { date = plans.today }.font(.caption)
+            if onClose != nil { NoteModeMenu().padding(.leading, 4) }
+            if let onClose {
+                Button(action: onClose) { Image(systemName: "xmark") }
+                    .padding(.leading, 6)
+                    .help("关掉便签（写的内容都在，点小花再打开）")
             }
         }
         .buttonStyle(.borderless)
+    }
+}
+
+/// 便签窗口的固定方式：和计划窗口分开选
+struct NoteModeMenu: View {
+    @EnvironmentObject var settings: WindowSettings
+
+    var body: some View {
+        Menu {
+            Picker("便签的固定方式", selection: $settings.noteMode) {
+                Text("钉住（一直在最前面）").tag(WindowMode.pinned)
+                Text("普通窗口").tag(WindowMode.normal)
+                Text("贴在桌面").tag(WindowMode.desktop)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: icon)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("便签的固定方式（和计划窗口分开）：\(name)")
+    }
+
+    private var icon: String {
+        switch settings.noteMode {
+        case .pinned: return "pin.fill"
+        case .normal: return "pin.slash"
+        case .desktop: return "menubar.dock.rectangle"
+        }
+    }
+    private var name: String {
+        switch settings.noteMode {
+        case .pinned: return "钉住"
+        case .normal: return "普通窗口"
+        case .desktop: return "贴在桌面"
+        }
     }
 }
 
@@ -73,6 +114,7 @@ struct CarryOverCard: View {
         VStack(alignment: .leading, spacing: 6) {
             let when = from == DateUtil.adding(days: -1, to: today) ? "昨天" : DateUtil.display(from)
             Text("\(when)还有 \(items.count) 条没完成，要继续吗？").font(.callout)
+            Text("继续：勾选的带到今天；不管了：不带。之后\(when)的便签就删掉").font(.caption2).foregroundStyle(.secondary)
             ForEach(items.indices, id: \.self) { i in
                 Button {
                     if picked.contains(i) { picked.remove(i) } else { picked.insert(i) }
@@ -89,11 +131,11 @@ struct CarryOverCard: View {
                 .font(.caption)
             }
             HStack {
-                Button("带到今天") {
+                Button("继续") {
                     DailyNoteStore.shared.carryOver(items.indices.filter { picked.contains($0) }.map { items[$0] }, to: today)
                 }
                 .disabled(picked.isEmpty)
-                Button("不用了") { DailyNoteStore.shared.carryOver([], to: today) }
+                Button("不管了") { DailyNoteStore.shared.carryOver([], to: today) }
                 Spacer()
             }
             .controlSize(.small)
@@ -475,18 +517,52 @@ final class NoteTextView: NSTextView {
         super.mouseDown(with: event)
     }
 
-    // 鼠标移到 ☐ 上变成小手
+    // 鼠标移到 ☐ 上显示普通箭头（不是打字的竖线），一看就知道能点
+    private func isOverCheckbox(_ event: NSEvent) -> Bool {
+        guard let lm = layoutManager, let tc = textContainer else { return false }
+        var p = convert(event.locationInWindow, from: nil)
+        p.x -= textContainerOrigin.x; p.y -= textContainerOrigin.y
+        for para in paragraphs() where para.range.length > 0 {
+            guard case .todo = para.line.kind else { continue }
+            let g = lm.glyphIndexForCharacter(at: para.range.location)
+            let r = lm.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: tc)
+            if r.insetBy(dx: -4, dy: -2).contains(p) { return true }
+        }
+        return false
+    }
+
+    // 自己加一个跟踪区域：窗口不是当前窗口时也能收到鼠标移动
+    private var hoverArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let a = NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        addTrackingArea(a)
+        hoverArea = a
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        // 在 ☐ 上：不交给文字框处理（它会先换成竖线，再被换回箭头，看起来一跳一跳的），直接是箭头
+        if isOverCheckbox(event) { NSCursor.arrow.set(); return }
+        super.mouseMoved(with: event)
+    }
+
+    // 系统按“区域”换鼠标样子：在 ☐ 上再放一块箭头区域（后放的优先），从源头上就是箭头
     override func resetCursorRects() {
         super.resetCursorRects()
         guard let lm = layoutManager, let tc = textContainer else { return }
-        for p in paragraphs() where p.range.length > 0 {
-            if case .todo = p.line.kind {
-                let g = lm.glyphIndexForCharacter(at: p.range.location)
-                var r = lm.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: tc)
-                r.origin.x += textContainerOrigin.x; r.origin.y += textContainerOrigin.y
-                addCursorRect(r, cursor: .pointingHand)
-            }
+        for para in paragraphs() where para.range.length > 0 {
+            guard case .todo = para.line.kind else { continue }
+            let g = lm.glyphIndexForCharacter(at: para.range.location)
+            var r = lm.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: tc).insetBy(dx: -4, dy: -2)
+            r.origin.x += textContainerOrigin.x; r.origin.y += textContainerOrigin.y
+            addCursorRect(r, cursor: .arrow)
         }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isOverCheckbox(event) { NSCursor.arrow.set() } else { super.cursorUpdate(with: event) }
     }
 }
 
@@ -494,7 +570,7 @@ extension NoteTextView: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         guard !restyling, !internalEdit else { return }
         restyle()
-        window?.invalidateCursorRects(for: self)
+        window?.invalidateCursorRects(for: self)      // ☐ 的位置变了，箭头区域跟着更新
         onChange?()
     }
 

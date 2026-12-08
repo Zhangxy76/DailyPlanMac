@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-/// 小花便签：每天一张，存在 dailynotes.json
+/// 小花便签：每天一张，只留今天和前一天（前一天的等问完“要继续吗”就删掉），存在 dailynotes.json
 ///   { "notes": { "2026-12-08": "- [ ] 买菜\n# 想法\n- 早点睡" }, "asked": ["2026-12-08"] }
 /// 内容用 GitHub 一样的写法（Markdown）存：
 ///   - [ ] 待办     - [x] 做完的待办     - 圆点     1. 编号     # 标题     其他就是正文
@@ -57,7 +57,8 @@ final class DailyNoteStore: ObservableObject {
         return items.isEmpty ? nil : (prev, items)
     }
 
-    /// 把选中的几条带到今天（加在今天便签的最后，还是待办）；不管带不带，今天都不再问
+    /// 继续：选中的几条带到今天（加在今天便签的最后，还是待办）；不管了：什么都不带。
+    /// 两种都把以前的便签删掉，今天不再问
     func carryOver(_ items: [String], to today: String) {
         if !items.isEmpty {
             var t = note(today)
@@ -66,7 +67,22 @@ final class DailyNoteStore: ObservableObject {
             notes[today] = t
             version += 1
         }
-        asked.insert(today)
+        notes = notes.filter { $0.key >= today }
+        asked = [today]
+        save()
+    }
+
+    /// 不留太多：今天之前的只留最近一张（还没问过、里面有没完成的待办时才留，等着问）；其余都删
+    func prune(today: String) {
+        var keep = notes.filter { $0.key >= today }
+        if !asked.contains(today), let prev = notes.keys.filter({ $0 < today }).max(),
+           !NoteFormat.openTodos(in: note(prev)).isEmpty {
+            keep[prev] = notes[prev]
+        }
+        let newAsked = asked.filter { $0 >= today }
+        guard keep != notes || newAsked != asked else { return }
+        notes = keep
+        asked = newAsked
         save()
     }
 }
