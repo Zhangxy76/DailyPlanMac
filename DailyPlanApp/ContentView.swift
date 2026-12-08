@@ -200,6 +200,7 @@ struct BookHeader: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                CollapseButton()
                 PinButton()
             }
             .buttonStyle(.borderless)

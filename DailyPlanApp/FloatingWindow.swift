@@ -85,6 +85,9 @@ final class PlanPanel: NSPanel {
     /// 半透明（小组件样式）时不当“主窗口”：一变成当前窗口，系统就把玻璃切成全透的样子
     override var canBecomeMain: Bool { !WindowSettings.shared.translucent }
 
+    /// 缩小成一条的状态
+    var collapseState: PanelState?
+
     /// 便签窗口：点到文字以外的地方（空白、边框、按钮）就结束打字，光标不再闪
     var endsTypingOnOtherClick = false
 
@@ -176,6 +179,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             PlanStore.shared.refreshToday()
         }
         #if DEBUG
+        // 调试：-collapseTest collapse（启动后都缩小）/ cycle（缩小再放大）
+        if let ct = UserDefaults.standard.string(forKey: "collapseTest") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                for p in self?.allPanels ?? [] { p.collapseState?.collapse() }
+                if ct == "cycle" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        for p in self?.allPanels ?? [] { p.collapseState?.expand() }
+                    }
+                }
+            }
+        }
         // 调试用：-snapshot /path.png [-snapshotTab 1] 把窗口存成图片后退出
         let tm = UserDefaults.standard.integer(forKey: "timerStart")
         if tm > 0 { StudyTimer.shared.start(minutes: tm) }   // 调试：-timerStart 25
@@ -218,7 +232,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// 浮动窗口的公共做法：主窗口和每本书的单独窗口都用它
     private func makeFloatingPanel<V: View>(title: String, autosave: String, offset: CGFloat, root: V,
-                                            size: NSSize = NSSize(width: 360, height: 520)) -> PlanPanel {
+                                            size: NSSize = NSSize(width: 360, height: 520),
+                                            icon: String = "calendar",
+                                            minSize: NSSize = NSSize(width: 300, height: 360)) -> PlanPanel {
         let p = PlanPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
@@ -229,8 +245,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.isMovableByWindowBackground = true
         p.hidesOnDeactivate = false          // 切到别的 App 时不藏起来
         p.isReleasedWhenClosed = false
-        p.minSize = NSSize(width: 300, height: 360)
+        p.minSize = minSize
         p.delegate = self
+        // 能缩小成一条（钉在最前面时不挡东西）
+        let state = PanelState(title: title, icon: icon, autosave: autosave, normalMinSize: minSize)
+        state.panel = p
+        p.collapseState = state
         // 最底下一层是玻璃（半透明时显示，像桌面小组件），上面放 SwiftUI 界面
         let container = NSView()
         let glass = Self.makeGlass()
@@ -239,9 +259,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         glass.identifier = Self.glassID
         container.addSubview(glass)
         let host = NSHostingView(
-            rootView: root
+            rootView: CollapsibleRoot(state: state, content: root)
                 .environmentObject(PlanStore.shared)
                 .environmentObject(WindowSettings.shared))
+        host.sizingOptions = []          // 窗口大小自己管（缩小成一条时不被里面内容的最小高度撑开）
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
         container.addSubview(host)
@@ -256,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         p.setFrameAutosaveName(autosave)
+        state.restore()                  // 上次退出时是缩小的，接着缩小
         return p
     }
 
@@ -272,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let plan = PlanStore.shared.plans.first(where: { $0.id == id }) else { return }
         let p = makeFloatingPanel(title: plan.name, autosave: "DailyPlanBook-\(id.uuidString)",
                                   offset: CGFloat(bookPanels.count + 1) * 376,
-                                  root: BookWindowView(planID: id))
+                                  root: BookWindowView(planID: id), icon: "book.closed")
         bookPanels[id] = p
         applyMode(to: p)
         p.orderFrontRegardless()
@@ -291,8 +313,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         let p = makeFloatingPanel(title: "今日便签", autosave: "DailyPlanNote", offset: 376,
-                                  root: DailyNoteWindowView(), size: NSSize(width: 340, height: 460))
-        p.minSize = NSSize(width: 280, height: 300)
+                                  root: DailyNoteWindowView(), size: NSSize(width: 340, height: 460),
+                                  icon: "camera.macro", minSize: NSSize(width: 280, height: 300))
         p.endsTypingOnOtherClick = true
         notePanel = p
         applyMode(to: p)
@@ -385,9 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.isOpaque = !on
         p.backgroundColor = on ? .clear : .windowBackgroundColor
         p.appearance = on ? NSAppearance(named: .darkAqua) : nil     // 白字，跟系统小组件一样
-        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            p.standardWindowButton(b)?.isHidden = on
-        }
+        PanelState.setTrafficLights(p, hidden: on || p.collapseState?.collapsed == true)
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
             glass.isHidden = !on
             // 玻璃底下加一层深色：清透玻璃本身没有底色，背后一亮白字就看不清

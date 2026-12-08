@@ -23,6 +23,7 @@ struct ShelfView: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .help("开机启动、桌面模式、退出")
+                CollapseButton()
                 PinButton().buttonStyle(.borderless)
             }
             .padding(.horizontal, 12)
@@ -360,6 +361,7 @@ struct TodayAllView: View {
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
+                    CollapseButton()
                     PinButton()
                 }
                 .buttonStyle(.borderless)

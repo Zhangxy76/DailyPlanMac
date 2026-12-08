@@ -39,6 +39,7 @@ xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release
 | 开机启动 | 第一次打开时自动开启。齿轮 ⚙︎ / ⋯ 菜单或右键菜单栏图标 → 开机启动，可以开关。也能在“系统设置 → 通用 → 登录项”里看到 |
 | 退出 | 窗口里按 ⌘Q；或者书架右上角的齿轮 ⚙︎ / 书里右上角的 ⋯ → 退出每日计划；或者右键菜单栏图标 → 退出 |
 | 拖动 / 缩放 | 拖窗口空白处移动，拖边缘缩放。位置会记住 |
+| 缩小成一条 | 右上角图钉旁边的 ↘↖ 按钮（计划主窗口、书的单独窗口、今日便签都有）。点一下窗口收成只有一行高的一条，显示名字，钉在最前面时不挡东西；点条上的 ↖↘ 或双击这一条就放大回原来的大小，还在原来那一页。缩小的条也能拖；缩着退出，下次打开还是缩着 |
 
 ## 书架：选一本计划书
 
@@ -294,7 +295,8 @@ DailyPlanMac/
 │   ├── TaskViews.swift        # 任务行、“加一个今天的任务”、输入框
 │   ├── BookNoteViews.swift    # 书的备注：今天页顶部卡片、链接识别、“今天要做”里的圆点
 │   ├── DailyNote.swift        # 今日便签：每天一张、存 dailynotes.json、Markdown 格式转换、第二天询问
-│   ├── DailyNoteViews.swift   # 小花按钮、便签弹窗、格式按钮、带格式的编辑器
+│   ├── DailyNoteViews.swift   # 小花按钮、便签窗口、格式按钮、带格式的编辑器
+│   ├── CollapseViews.swift    # 窗口缩小成一条 / 放大
 │   ├── LocalAPI.swift         # 本机入口（127.0.0.1 + 口令）和开放给 AI 的 9 个动作
 │   ├── MCPServer.swift        # DailyPlan --mcp：MCP 接口，把 AI 的指令转给 App
 │   └── PlanEditorView.swift   # 导入窗口、编辑窗口、AI 提示词

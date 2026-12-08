@@ -54,7 +54,10 @@ struct DailyNoteView: View {
             Image(systemName: "camera.macro").foregroundStyle(.pink)
             Text("今日便签").font(.headline)
             Spacer()
-            if onClose != nil { NoteModeMenu().padding(.leading, 4) }
+            if onClose != nil {
+                CollapseButton()
+                NoteModeMenu().padding(.leading, 4)
+            }
             if let onClose {
                 Button(action: onClose) { Image(systemName: "xmark") }
                     .padding(.leading, 6)
