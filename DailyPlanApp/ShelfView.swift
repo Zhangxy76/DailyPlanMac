@@ -363,8 +363,9 @@ struct TodayAllView: View {
                     PinButton()
                 }
                 .buttonStyle(.borderless)
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("今天要做").font(.title3.bold())
+                    DailyNoteButton()          // 小花：今日便签
                     Spacer()
                     if !restable.isEmpty {
                         Button { PlanActions.rest(restable.map(\.plan)) } label: { Label("今日休息", systemImage: "cup.and.saucer") }

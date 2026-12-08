@@ -82,6 +82,20 @@ xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release
   - 钉住 / 桌面模式对所有窗口一起生效
   - 关掉单独窗口不影响主窗口；开着的单独窗口，下次打开 App 会自动恢复
 
+### 今日便签（小花）
+
+“今天要做”页里，标题右边有一朵小花 🌷，点开是今天的便签，写今天想做什么、随手记：
+
+- **每天一张**：每天是新的一张，右上角 ‹ › 能翻看以前几天（以前的也能改），“回到今天”回来
+- **格式**（按行算，不同行可以混着用），按钮在便签上方：
+  - **正文**、**标题**（加粗加大）
+  - **待办** ☐：点 ☐ 打勾变成 ☑，文字划线；再点一下取消
+  - **圆点** •、**编号** 1. 2. 3.（中间删掉一行会自动重新编号）
+- **两种用法**：先点格式再写，写完一行按回车，下一行自动接着同样的格式（空行再按回车就变回正文）；或者先写字，再选中几行（可以全选）点格式，一起改。选中的几行已经是这个格式，再点一下就变回正文
+- 紧跟在 ☐ • 1. 后面按删除，去掉这一行的格式；⌘Z 能撤销
+- **第二天打开会问**：上一张便签里还有没打勾的待办，会问“昨天还有 N 条没完成，要继续吗？”。默认全选，不想要的取消勾选，点“带到今天”就加到今天便签的最后；点“不用了”就不带。每天只问一次，昨天的便签原样保留
+- 便签存在 `dailynotes.json`，用和 GitHub 一样的写法（`- [ ]` 待办、`- [x]` 做完、`- ` 圆点、`1. ` 编号、`# ` 标题），复制出来贴到别处也认得
+
 每本书都单独存档：天数、打勾、备注都是分开的，换书不会互相覆盖。第一次打开时书架是空的，点“+ 新书”导入第一本。
 
 ## 一本书里怎么用
@@ -234,6 +248,7 @@ DailyPlan 自带一个 MCP 接口，支持 MCP 的 AI（Claude Code、Claude 桌
 |---|---|
 | `plans.json` | 书架上所有的书（含 `archived` 归档标记、`bookNote` 书的备注，力扣题会拆出 `leetcodeId / leetcodeTitleEN / leetcodeTitleCN`）。每个计划里存着导入时的原文 `rawText`，“恢复到导入时的版本”就是重新解析这份原文 |
 | `progress.json` | 按书 id 分开存，和计划内容分开。每本书里有：`days`（每天的打勾 `learn` / `leetcode`、今天最重要的一件事 `mostImportant`、我的备注、`carriedTo`（没打卡的那天选了“加到今天”，加到了哪天））、`checkins`（按时打卡）、`makeups`（补打）、`hours` / `totalHours` / `hoursPerDay`（学习时长）、`reviews` / `reviewsDone`（复习安排和完成情况）、`wrongLeetcode`（错题本）、`recurringTasks`（重复任务的规则，只存一条，每天按规则生成）；每天的 `days` 里还有 `extraTasks`（这天临时加的任务）、`recurringDone`（这天打了勾的重复任务）和 `overrides`（“只改今天”的改动） |
+| `dailynotes.json` | 今日便签：`notes`（日期 → 那天便签的内容，Markdown 写法）、`asked`（哪些日期已经问过“昨天没完成的要继续吗”） |
 
 想从头再来，就退出 App，删掉这个文件夹，再重新打开。
 
@@ -271,6 +286,8 @@ DailyPlanMac/
 │   ├── TaskStore.swift        # 加 / 改 / 删任务（只改今天 or 以后都改）
 │   ├── TaskViews.swift        # 任务行、“加一个今天的任务”、输入框
 │   ├── BookNoteViews.swift    # 书的备注：今天页顶部卡片、链接识别、“今天要做”里的圆点
+│   ├── DailyNote.swift        # 今日便签：每天一张、存 dailynotes.json、Markdown 格式转换、第二天询问
+│   ├── DailyNoteViews.swift   # 小花按钮、便签弹窗、格式按钮、带格式的编辑器
 │   ├── LocalAPI.swift         # 本机入口（127.0.0.1 + 口令）和开放给 AI 的 9 个动作
 │   ├── MCPServer.swift        # DailyPlan --mcp：MCP 接口，把 AI 的指令转给 App
 │   └── PlanEditorView.swift   # 导入窗口、编辑窗口、AI 提示词
