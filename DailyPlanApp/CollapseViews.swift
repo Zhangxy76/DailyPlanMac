@@ -125,10 +125,9 @@ struct CollapsedBar: View {
         .padding(.leading, 16)
         .padding(.trailing, 14)
         .frame(maxWidth: .infinity, minHeight: PanelState.barHeight, maxHeight: PanelState.barHeight)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) { state.expand() }
         .background(WindowBackground())
-        .help("双击放大")
+        .help("拖动这一条可以移动，双击放大")
+        // 拖动、双击放大在窗口那边处理（PlanPanel.sendEvent）：这里加手势的话会把按下鼠标吃掉，窗口就拖不动
     }
 }
 

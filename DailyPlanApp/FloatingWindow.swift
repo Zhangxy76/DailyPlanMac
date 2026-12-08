@@ -92,6 +92,14 @@ final class PlanPanel: NSPanel {
     var endsTypingOnOtherClick = false
 
     override func sendEvent(_ event: NSEvent) {
+        // 缩小成一条时：按住这一条就能拖着走；双击放大；右边的放大按钮照常能点
+        if event.type == .leftMouseDown, let st = collapseState, st.collapsed {
+            let x = event.locationInWindow.x
+            if x < frame.width - 44 {
+                if event.clickCount >= 2 { st.expand() } else { performDrag(with: event) }
+                return
+            }
+        }
         if endsTypingOnOtherClick, event.type == .leftMouseDown,
            let tv = firstResponder as? NSTextView, let cv = contentView {
             let p = cv.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
