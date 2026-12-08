@@ -85,6 +85,22 @@ final class PlanPanel: NSPanel {
     /// 半透明（小组件样式）时不当“主窗口”：一变成当前窗口，系统就把玻璃切成全透的样子
     override var canBecomeMain: Bool { !WindowSettings.shared.translucent }
 
+    /// 便签窗口：点到文字以外的地方（空白、边框、按钮）就结束打字，光标不再闪
+    var endsTypingOnOtherClick = false
+
+    override func sendEvent(_ event: NSEvent) {
+        if endsTypingOnOtherClick, event.type == .leftMouseDown,
+           let tv = firstResponder as? NSTextView, let cv = contentView {
+            let p = cv.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+            let hit = cv.hitTest(p)
+            let area: NSView = tv.enclosingScrollView ?? tv
+            if hit == nil || !(hit!.isDescendant(of: area)) {
+                makeFirstResponder(nil)
+            }
+        }
+        super.sendEvent(event)
+    }
+
     // 半透明时：不管点没点中，玻璃都按“没被点中”的磨砂样子画。
     // 系统会在窗口被点中（变成当前窗口）时把玻璃切成清透的样子，这几个是系统问“要不要画成点中样子”的地方。
     // 不透明模式照原样交给系统。这些是系统内部的问法，以后系统不再问了也只是不起作用，不会出错。
@@ -277,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let p = makeFloatingPanel(title: "今日便签", autosave: "DailyPlanNote", offset: 376,
                                   root: DailyNoteWindowView(), size: NSSize(width: 340, height: 460))
         p.minSize = NSSize(width: 280, height: 300)
+        p.endsTypingOnOtherClick = true
         notePanel = p
         applyMode(to: p)
         p.orderFrontRegardless()
