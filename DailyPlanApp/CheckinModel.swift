@@ -35,11 +35,15 @@ struct BookProgress: Codable {
     var recurringTasks: [RecurringTask] = []   // 重复任务的规则（每天按规则生成那天的行）
     var restDays: [String] = []                // 点了“今日休息”的日期（那天之后的计划整体顺延一天）
     var overLimitRests: [String] = []          // 其中超出休息次数的日期：照样顺延，但算断签
+    var pausedOn: String? = nil                // 暂停这本书的那天（暂停中才有）：计划定格在那天，点“继续学习”才从那天起顺延
+    var pausedFrom: String? = nil              // 停在哪天：暂停时还没做完的最早那天（之前有没打卡的就是那天）
+    var pauseDays: [String] = []               // 以前暂停过的日子：不算断签
+    var autoPostpone = false                   // 没打卡时自动顺延（不问；算断签）
 
     init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case days, checkins, makeups, hours, totalHours, hoursPerDay, reviews, reviewsDone, wrongLeetcode, recurringTasks, restDays, overLimitRests
+        case days, checkins, makeups, hours, totalHours, hoursPerDay, reviews, reviewsDone, wrongLeetcode, recurringTasks, restDays, overLimitRests, pausedOn, pausedFrom, pauseDays, autoPostpone
     }
 
     struct AnyKey: CodingKey {
@@ -66,6 +70,10 @@ struct BookProgress: Codable {
             recurringTasks = try c.decodeIfPresent([RecurringTask].self, forKey: .recurringTasks) ?? []
             restDays = try c.decodeIfPresent([String].self, forKey: .restDays) ?? []
             overLimitRests = try c.decodeIfPresent([String].self, forKey: .overLimitRests) ?? []
+            pausedOn = try c.decodeIfPresent(String.self, forKey: .pausedOn)
+            pausedFrom = try c.decodeIfPresent(String.self, forKey: .pausedFrom)
+            pauseDays = try c.decodeIfPresent([String].self, forKey: .pauseDays) ?? []
+            autoPostpone = try c.decodeIfPresent(Bool.self, forKey: .autoPostpone) ?? false
         } else {
             // 旧格式：{ "2026-11-21": {...}, ... } 直接按日期存
             for k in any.allKeys where DateUtil.date(k.stringValue) != nil {
@@ -88,6 +96,10 @@ struct BookProgress: Codable {
         try c.encode(recurringTasks, forKey: .recurringTasks)
         try c.encode(restDays, forKey: .restDays)
         try c.encode(overLimitRests, forKey: .overLimitRests)
+        try c.encodeIfPresent(pausedOn, forKey: .pausedOn)
+        try c.encodeIfPresent(pausedFrom, forKey: .pausedFrom)
+        if !pauseDays.isEmpty { try c.encode(pauseDays, forKey: .pauseDays) }
+        if autoPostpone { try c.encode(autoPostpone, forKey: .autoPostpone) }
     }
 
     /// 累计打卡天数（按时 + 补打）

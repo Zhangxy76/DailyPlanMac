@@ -1,21 +1,28 @@
 import SwiftUI
 
-/// 书架：像背单词 App 选单词书一样，一本书就是一个计划
+/// 书架（第一页）：今天要做；书都收在“我的计划书”右边的书图标里（计划书管理）
 struct ShelfView: View {
     @EnvironmentObject var store: PlanStore
     @EnvironmentObject var settings: WindowSettings
     let onOpen: (Plan) -> Void
     var onOpenToday: () -> Void = {}
-    @State private var showArchived = false
+    var onOpenLibrary: () -> Void = {}
 
     var body: some View {
-        let active = store.plans.filter { !$0.archived }
-        let archived = store.plans.filter { $0.archived }
         VStack(spacing: 0) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("我的计划书").font(.title3.bold())
-                    Text("选一本计划书，开始每日学习").font(.caption).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("我的计划书").font(.title3.bold())
+                        Button(action: onOpenLibrary) {
+                            Image(systemName: "books.vertical.fill")
+                                .font(.title3)
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("计划书管理：所有的书、新书、已归档")
+                    }
+                    Text("今天要学的都在这里").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Menu { AppMenuItems() } label: { Image(systemName: "gearshape") }
@@ -33,37 +40,113 @@ struct ShelfView: View {
             ScrollView {
                 VStack(spacing: 10) {
                     StudyTimerView()
-                    if settings.showTodaySummary {
+                    let hasToday = !TodaySummaryView.items(store).isEmpty
+                    if settings.showTodaySummary && hasToday {
                         TodaySummaryView(onOpen: onOpen, onOpenToday: onOpenToday)
+                    } else {
+                        // 今天没有要学的（或关了“今天要做”）：告诉用户书在哪
+                        Button(action: onOpenLibrary) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "books.vertical").font(.title3).foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(store.plans.isEmpty ? "还没有计划书" : (hasToday ? "打开计划书" : "今天没有在学的书"))
+                                        .font(.headline)
+                                    Text(store.plans.isEmpty ? "点这里，加一本新书" : "点这里选一本书，或加一本新书")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    ForEach(active) { p in
-                        BookCard(plan: p, isCurrent: p.id == store.currentPlanID) { onOpen(p) }
+                    PausedBooksRow(onOpen: onOpen)
+                }
+                .padding(12)
+            }
+        }
+    }
+}
+
+/// 计划书管理：所有的书、新书、已归档（从“我的计划书”右边的书图标进来）
+/// 点“选择”可以勾几本书，一起暂停 / 继续学习 / 自动顺延 / 归档
+struct LibraryView: View {
+    @EnvironmentObject var store: PlanStore
+    let onBack: () -> Void
+    let onOpen: (Plan) -> Void
+    @State private var showArchived = false
+    @State private var selecting = UserDefaults.standard.string(forKey: "snapshotPage") == "librarySelect"
+    @State private var selected: Set<UUID> = UserDefaults.standard.string(forKey: "snapshotPage") == "librarySelect"
+        ? Set(PlanStore.shared.plans.prefix(2).map(\.id)) : []
+
+    var body: some View {
+        let active = store.plans.filter { !$0.archived }
+        let archived = store.plans.filter { $0.archived }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Button(action: onBack) { Label("书架", systemImage: "chevron.left") }
+                    Spacer()
+                    Menu { AppMenuItems() } label: { Image(systemName: "gearshape") }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    CollapseButton()
+                    PinButton()
+                }
+                .buttonStyle(.borderless)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "books.vertical.fill").foregroundStyle(Color.accentColor)
+                    Text("计划书管理").font(.title3.bold())
+                    Spacer()
+                    if !store.plans.isEmpty {
+                        Button(selecting ? "完成" : "选择") {
+                            selecting.toggle()
+                            selected = []
+                        }
+                        .buttonStyle(.borderless)
+                        .help(selecting ? "退出选择" : "勾选几本书，一起暂停、顺延、归档")
+                    }
+                }
+                Text(selecting ? "点书勾选，再用下面的按钮一起改" : "点一本书进去学；右键可以编辑、暂停、归档、删除")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            Divider()
+
+            ScrollView {
+                VStack(spacing: 10) {
+                    if !selecting {
+                        Button { PlanActions.openImport() } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "plus").font(.title3)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("新书").font(.headline)
+                                    Text("导入计划文字，生成一本新书").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                            .overlay(RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                                .foregroundStyle(.secondary))
+                        }
+                        .buttonStyle(.plain)
                     }
 
-                    Button { PlanActions.openImport() } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "plus").font(.title3)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("新书").font(.headline)
-                                Text("导入计划文字，生成一本新书").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                        .overlay(RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                            .foregroundStyle(.secondary))
-                    }
-                    .buttonStyle(.plain)
+                    ForEach(active) { p in card(p, current: p.id == store.currentPlanID) }
 
                     if !archived.isEmpty {
                         DisclosureGroup(isExpanded: $showArchived) {
                             VStack(spacing: 10) {
-                                ForEach(archived) { p in
-                                    BookCard(plan: p, isCurrent: false) { onOpen(p) }
-                                }
+                                ForEach(archived) { p in card(p, current: false) }
                             }
                             .padding(.top, 6)
                         } label: {
@@ -73,7 +156,84 @@ struct ShelfView: View {
                 }
                 .padding(12)
             }
+
+            if selecting {
+                Divider()
+                BulkBar(selected: $selected, all: store.plans.map(\.id))
+            }
         }
+    }
+
+    @ViewBuilder
+    private func card(_ p: Plan, current: Bool) -> some View {
+        if selecting {
+            let on = selected.contains(p.id)
+            HStack(spacing: 8) {
+                Button { toggle(p.id) } label: {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(on ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.plain)
+                BookCard(plan: p, isCurrent: on) { toggle(p.id) }
+            }
+        } else {
+            BookCard(plan: p, isCurrent: current) { onOpen(p) }
+        }
+    }
+
+    private func toggle(_ id: UUID) {
+        if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+    }
+}
+
+/// 选了几本书之后，底部一起操作的那一条
+struct BulkBar: View {
+    @EnvironmentObject var store: PlanStore
+    @Binding var selected: Set<UUID>
+    let all: [UUID]
+
+    var body: some View {
+        let books = store.plans.filter { selected.contains($0.id) }
+        let none = books.isEmpty
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(none ? "还没选书" : "已选 \(books.count) 本").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(selected.count == all.count ? "全不选" : "全选") {
+                    selected = selected.count == all.count ? [] : Set(all)
+                }
+                .buttonStyle(.borderless).font(.caption)
+            }
+            HStack(spacing: 8) {
+                Button { for p in books { store.pause(p.id) } } label: { Label("暂停", systemImage: "pause.fill") }
+                    .disabled(!books.contains { !store.isPaused($0) })
+                    .help("这几本都停在现在这天，不提醒、不算断签")
+                Button { for p in books { store.resume(p.id) } } label: { Label("继续学习", systemImage: "play.fill") }
+                    .disabled(!books.contains { store.isPaused($0) })
+                    .help("暂停的那几本从今天接着学，后面的往后顺延")
+                Menu {
+                    Button("打开：没打卡时自动顺延（不问）") { for p in books { store.setAutoPostpone(p.id, true) } }
+                    Button("关闭：没打卡时问我") { for p in books { store.setAutoPostpone(p.id, false) } }
+                    Divider()
+                    Button("没打卡的天现在顺延") { for p in books { store.postponeMissed(p.id) } }
+                        .disabled(!books.contains { !store.missedDays($0).isEmpty })
+                } label: { Label("顺延", systemImage: "calendar.badge.clock") }
+                    .fixedSize()
+                Menu {
+                    Button("保底 1.5 小时版：打开") { for p in books { store.setHoursPerDay(p, 1.5) } }
+                    Button("保底 1.5 小时版：关闭") { for p in books { store.setHoursPerDay(p, 2.5) } }
+                    Divider()
+                    Button("归档") { for p in books { store.setArchived(p.id, true) }; selected = [] }
+                    Button("取消归档") { for p in books { store.setArchived(p.id, false) } }
+                } label: { Label("更多", systemImage: "ellipsis.circle") }
+                    .fixedSize()
+            }
+            .controlSize(.small)
+            .disabled(none)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 }
 
@@ -127,6 +287,8 @@ struct BookCard: View {
             Button("编辑这本书…") { PlanActions.openEditor(plan) }
             Button("导出打勾记录（Markdown）…") { PlanActions.export(plan) }
             Divider()
+            PauseMenuItems(plan: plan)
+            Divider()
             Button(plan.archived ? "取消归档" : "归档") { store.setArchived(plan.id, !plan.archived) }
             Button("删除这本书…", role: .destructive) { PlanActions.confirmDelete(plan) }
         }
@@ -140,6 +302,7 @@ struct BookCard: View {
         case .ended: return .secondary
         case .notStarted: return .orange
         case .archived: return .secondary
+        case .paused: return .purple
         }
     }
 }
@@ -158,6 +321,9 @@ struct AppMenuItems: View {
         Toggle("钉住（一直在最前面）", isOn: $settings.pinned).disabled(settings.desktopMode)
         Toggle("桌面模式（贴在桌面上）", isOn: $settings.desktopMode)
         Toggle("在程序坞显示", isOn: $settings.showInDock)
+        Picker("缩小样式", selection: $settings.collapseStyle) {
+            ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+        }
         Toggle("书架顶部显示“今天要做”", isOn: $settings.showTodaySummary)
         Toggle("半透明背景（像桌面小组件）", isOn: $settings.translucent)
         if settings.translucent {
@@ -411,9 +577,43 @@ struct TodayAllView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                     }
+                    PausedBooksRow(onOpen: onOpen)
                 }
                 .padding(12)
             }
+        }
+    }
+}
+
+/// “今天要做”最下面：暂停中的书，一行一本，能直接继续学习
+struct PausedBooksRow: View {
+    @EnvironmentObject var store: PlanStore
+    let onOpen: (Plan) -> Void
+
+    var body: some View {
+        let paused = store.plans.filter { !$0.archived && store.isPaused($0) }
+        if !paused.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("暂停中").font(.caption).foregroundStyle(.secondary)
+                ForEach(paused) { p in
+                    HStack(spacing: 6) {
+                        Image(systemName: "pause.circle").foregroundStyle(.secondary)
+                        Button { onOpen(p) } label: {
+                            (Text(p.name).font(.subheadline)
+                             + Text(store.pausedDay(p).map { " · 停在 Day \($0.day)" } ?? "").font(.caption).foregroundColor(.secondary))
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button("继续学习") { store.resume(p.id) }
+                            .font(.caption).buttonStyle(.borderless)
+                            .help("停着的那天挪到今天，后面的往后顺延")
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 }

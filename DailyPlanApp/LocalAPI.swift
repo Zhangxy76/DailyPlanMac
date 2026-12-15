@@ -264,6 +264,7 @@ enum AppTools {
             switch st {
             case .notStarted: r["note"] = "还没开始，这是第一天的内容"
             case .finished: r["note"] = "计划已结束，这是最后一天的内容"
+            case .paused: r["note"] = "这本书暂停了，这是停住的那一天"
             default: break
             }
             out.append(r)

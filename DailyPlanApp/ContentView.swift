@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 enum Page: Equatable {
     case shelf
     case todayAll           // 只显示今天要做的（所有在学的书），不带书架
+    case library            // 计划书管理：所有书、新书、已归档
     case today
     case overview
     case wrongBook
@@ -26,6 +27,7 @@ struct ContentView: View {
         case "overview": return .overview
         case "wrongBook": return .wrongBook
         case "todayAll": return .todayAll
+        case "library", "librarySelect": return .library
         case "bookFromToday": return .today        // 调试：假装是从“今天要做”点进来的
         default: return .shelf
         }
@@ -39,12 +41,18 @@ struct ContentView: View {
                     home = .todayAll
                     page = .today
                 }
+            } else if page == .library {
+                LibraryView(onBack: { page = .shelf }) { plan in
+                    store.currentPlanID = plan.id
+                    home = .library
+                    page = .today
+                }
             } else if page == .shelf || store.currentPlan == nil {
                 ShelfView(onOpen: { plan in
                     store.currentPlanID = plan.id
                     home = .shelf
                     page = .today
-                }, onOpenToday: { page = .todayAll })
+                }, onOpenToday: { page = .todayAll }, onOpenLibrary: { page = .library })
             } else if let plan = store.currentPlan {
                 BookPages(plan: plan, page: $page, standalone: false, home: home)
             }
@@ -75,7 +83,7 @@ struct BookPages: View {
             Divider()
             Group {
                 switch page {
-                case .today, .shelf, .todayAll:
+                case .today, .shelf, .todayAll, .library:
                     TodayView(plan: plan)
                 case .overview:
                     OverviewView(plan: plan, onOpenWrongBook: { page = .wrongBook }) { page = .day($0.id) }
@@ -168,7 +176,7 @@ struct BookHeader: View {
                             .help("这个窗口固定显示这一本书；关掉它不影响主窗口")
                     } else {
                         Button { page = home } label: {
-                            Label(home == .todayAll ? "今天要做" : "书架", systemImage: "chevron.left")
+                            Label(home == .todayAll ? "今天要做" : (home == .library ? "计划书" : "书架"), systemImage: "chevron.left")
                         }
                     }
                 }
@@ -189,6 +197,8 @@ struct BookHeader: View {
                     Toggle("保底 1.5 小时版（打卡按 1.5 小时计）", isOn: Binding(
                         get: { store.book(plan).hoursPerDay < 2 },
                         set: { store.setHoursPerDay(plan, $0 ? 1.5 : 2.5) }))
+                    Divider()
+                    PauseMenuItems(plan: plan)
                     Divider()
                     Button(plan.archived ? "取消归档" : "归档") { store.setArchived(plan.id, !plan.archived) }
                     Button("删除这本书…", role: .destructive) { PlanActions.confirmDelete(plan) }
@@ -237,6 +247,7 @@ struct BookHeader: View {
         case .active(let d): return "Day \(d.day) / \(n) · \(DateUtil.display(store.today))"
         case .finished(let d): return "已完成，Day \(d.day) 验收清单"
         case .rest(let d): return "今天休息 · 明天继续 Day \(d.day) / \(n)"
+        case .paused(let d): return "已暂停 · 停在 Day \(d.day) / \(n)"
         case .empty: return "这本书里还没有任何一天"
         }
     }
@@ -258,7 +269,9 @@ struct TodayView: View {
                     Text("计划已结束：一共完成 \(store.completedCount(plan)) / \(plan.days.count) 天")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if case .rest(let next) = state {
+                if case .paused(let d) = state {
+                    PausedCard(plan: plan, day: d)
+                } else if case .rest(let next) = state {
                     HStack(alignment: .firstTextBaseline) {
                         RestNote(plan: plan, next: next)
                         Spacer()
@@ -281,6 +294,52 @@ struct TodayView: View {
             }
             .padding(12)
         }
+    }
+}
+
+/// 书的菜单里：暂停 / 继续学习、没打卡自动顺延
+struct PauseMenuItems: View {
+    @EnvironmentObject var store: PlanStore
+    let plan: Plan
+
+    var body: some View {
+        if store.isPaused(plan) {
+            Button("继续学习（从今天接着学）") { store.resume(plan.id) }
+        } else {
+            Button("暂停这本书") { store.pause(plan.id) }
+        }
+        Toggle("没打卡时自动顺延（不问）", isOn: Binding(
+            get: { store.book(plan).autoPostpone },
+            set: { store.setAutoPostpone(plan.id, $0) }))
+    }
+}
+
+/// 暂停中的书：停在哪天，点“继续学习”从今天接着学
+struct PausedCard: View {
+    @EnvironmentObject var store: PlanStore
+    let plan: Plan
+    let day: PlanDay
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "pause.circle.fill").foregroundStyle(.secondary)
+                Text("这本书暂停了").font(.callout)
+                Spacer()
+                Button { store.resume(plan.id) } label: { Label("继续学习", systemImage: "play.fill") }
+                    .controlSize(.small)
+                    .help("Day \(day.day) 挪到今天，后面每一天跟着往后挪")
+            }
+            if let on = store.book(plan).pausedOn {
+                Text("\(DateUtil.short(on)) 暂停，停在 Day \(day.day)：\(day.learnTopic)")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Text("暂停期间不提醒、不算断签；哪天点“继续学习”，就从那天接着学 Day \(day.day)，后面的往后顺延")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

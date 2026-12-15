@@ -7,11 +7,12 @@ enum TodayState {
     case active(PlanDay)          // 正在进行
     case finished(PlanDay)        // 今天 > 结束日
     case rest(PlanDay)            // 今天点了“今日休息”；带的是明天要学的那天
+    case paused(PlanDay)          // 这本书暂停了；带的是定格的那天（继续学习时从这天接着学）
     case empty
 
     var day: PlanDay? {
         switch self {
-        case .notStarted(let d), .active(let d), .finished(let d), .rest(let d): return d
+        case .notStarted(let d), .active(let d), .finished(let d), .rest(let d), .paused(let d): return d
         case .empty: return nil
         }
     }
@@ -156,12 +157,13 @@ final class PlanStore: ObservableObject {
 
     // MARK: - 书架
 
-    enum BookStatus: String { case notStarted = "待开始", studying = "在学中", finished = "已完成", ended = "已结束", archived = "已归档" }
+    enum BookStatus: String { case notStarted = "待开始", studying = "在学中", finished = "已完成", ended = "已结束", archived = "已归档", paused = "已暂停" }
 
     func status(_ plan: Plan) -> BookStatus {
         if plan.archived { return .archived }
         if !plan.days.isEmpty && completedCount(plan) == plan.days.count { return .finished }
         switch state(for: plan) {
+        case .paused: return .paused
         case .notStarted, .empty: return .notStarted
         case .active, .rest: return .studying
         case .finished: return .ended     // 日期过了但没全部打完勾
@@ -185,11 +187,13 @@ final class PlanStore: ObservableObject {
             today = t
             syncAllToday()
         }
+        autoPostponeAll()
         ReviewNotifier.notifyIfNeeded(self)
     }
 
     func state(for plan: Plan?) -> TodayState {
         guard let plan, let first = plan.days.first, let last = plan.days.last else { return .empty }
+        if let d = pausedDay(plan) { return .paused(d) }
         if today < first.date { return .notStarted(first) }
         if today > last.date { return .finished(last) }
         if book(plan).restDays.contains(today), let next = plan.days.first(where: { $0.date > today }) { return .rest(next) }
@@ -320,14 +324,90 @@ final class PlanStore: ObservableObject {
         return true
     }
 
+    // MARK: - 暂停这本书
+
+    func isPaused(_ plan: Plan) -> Bool { book(plan).pausedOn != nil }
+
+    /// 暂停中定格的那天：暂停时还没做完的最早那天起，第一个没做完的（都做完了就是最后一天）
+    func pausedDay(_ plan: Plan) -> PlanDay? {
+        let b = book(plan)
+        guard let on = b.pausedOn, !plan.days.isEmpty else { return nil }
+        let from = b.pausedFrom ?? on
+        return plan.days.first { $0.date >= from && !isComplete(plan, $0) } ?? plan.days.last
+    }
+
+    /// 暂停：计划定格在今天，不再往下走；暂停期间不问没打卡、不自动顺延、不算断签
+    func pause(_ planID: UUID) {
+        guard let p = plans.first(where: { $0.id == planID }), !isPaused(p) else { return }
+        let t = today
+        let from = missedDays(p).first?.date ?? t       // 之前有没打卡的：停在最早没做的那天
+        mutate(p) { $0.pausedOn = t; $0.pausedFrom = from }
+    }
+
+    /// 继续学习：定格的那天挪到今天，后面每一天跟着往后挪；暂停的这些天不算断签
+    @discardableResult
+    func resume(_ planID: UUID) -> Bool {
+        guard let p = plans.first(where: { $0.id == planID }), let on = book(p).pausedOn else { return false }
+        let target = pausedDay(p)
+        var np = p
+        if let target, target.date < today, !isComplete(p, target) {
+            guard np.changeDate(of: target.id, to: today, shiftFollowing: true) else { return false }
+            updatePlan(np)
+        }
+        let t = today
+        mutate(np) { b in
+            var d = on
+            while d < t {
+                if b.checkins[d] != true, !b.pauseDays.contains(d) { b.pauseDays.append(d) }
+                d = DateUtil.adding(days: 1, to: d)
+            }
+            b.pausedOn = nil
+            b.pausedFrom = nil
+        }
+        syncCheckin(np, t)
+        return true
+    }
+
+    /// 这天是暂停着的（正在暂停，或以前暂停过）：不算断签
+    private func isPauseDay(_ b: BookProgress, _ d: String) -> Bool {
+        if let on = b.pausedOn, d >= on { return true }
+        return b.pauseDays.contains(d)
+    }
+
+    // MARK: - 自动顺延
+
+    func setAutoPostpone(_ planID: UUID, _ on: Bool) {
+        guard let p = plans.first(where: { $0.id == planID }) else { return }
+        mutate(p) { $0.autoPostpone = on }
+        if on { autoPostponeAll() }
+    }
+
+    /// 选了“自动顺延”的书：发现没打卡就直接顺延，不问（没打卡那天照样算断签）
+    func autoPostponeAll() {
+        for p in plans where !p.archived && book(p).autoPostpone && !isPaused(p) {
+            if !missedDays(p).isEmpty { postponeMissed(p.id) }
+        }
+    }
+
     // MARK: - 没打卡的那天：顺延 / 加到今天
 
     /// 今天这一天之前、连着没完成的几天（按日期从早到晚）。
     /// 从今天往前数，碰到做完的、选过“跳过”或“加到今天”的就停。今天不是正常学习日（休息、空档）就不问。
+    /// 计划的日期已经全过了、最后几天还没做：这几天也算没打卡（不然很久没学就再也接不上了）
     func missedDays(_ plan: Plan) -> [PlanDay] {
-        guard case .active(let d) = state(for: plan), d.date == today else { return [] }
         var out: [PlanDay] = []
-        var cur = d
+        var cur: PlanDay
+        switch state(for: plan) {
+        case .active(let d) where d.date == today:
+            cur = d
+        case .finished(let last) where !isComplete(plan, last):
+            let p = progress(plan, last.date)
+            if p.skipped || !p.carriedTo.isEmpty { return [] }
+            out = [last]
+            cur = last
+        default:
+            return []
+        }
         while let y = dayBefore(cur, in: plan), y.date < today, !isComplete(plan, y) {
             let p = progress(plan, y.date)
             if p.skipped || !p.carriedTo.isEmpty { break }
@@ -435,11 +515,13 @@ final class PlanStore: ObservableObject {
     /// 连续打卡：按自然日往回数，只算按时打卡；今天还没打就从昨天数起
     /// 休息日不算断：往回数时跳过休息日（也不 +1）
     func streak(_ plan: Plan) -> Int {
-        let b = book(plan), c = b.checkins, rest = Set(b.restDays).subtracting(b.overLimitRests)   // 超出次数的休息算断
-        var d = (c[today] == true || rest.contains(today)) ? today : DateUtil.adding(days: -1, to: today)
+        let b = book(plan), c = b.checkins, restSet = Set(b.restDays).subtracting(b.overLimitRests)   // 超出次数的休息算断
+        func rest(_ d: String) -> Bool { restSet.contains(d) || isPauseDay(b, d) }   // 暂停的日子也不算断
+        var d = (c[today] == true || rest(today)) ? today : DateUtil.adding(days: -1, to: today)
         var n = 0
-        while true {
-            if c[d] == true { n += 1 } else if !rest.contains(d) { break }
+        let floor = DateUtil.adding(days: -4000, to: today)
+        while d > floor {
+            if c[d] == true { n += 1 } else if !rest(d) { break }
             d = DateUtil.adding(days: -1, to: d)
         }
         return n
@@ -452,6 +534,7 @@ final class PlanStore: ObservableObject {
     func missedYesterday(_ plan: Plan) -> Bool {
         let y = DateUtil.adding(days: -1, to: today)
         let b = book(plan)
+        if isPauseDay(b, y) { return false }                                // 暂停着：不算没打卡
         if b.overLimitRests.contains(y) { return b.checkins[y] != true }     // 超出次数的休息：算没打卡
         guard plan.days.contains(where: { $0.date == y }), !b.restDays.contains(y) else { return false }
         return book(plan).checkins[y] != true

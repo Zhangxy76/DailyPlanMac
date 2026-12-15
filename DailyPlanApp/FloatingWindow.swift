@@ -44,6 +44,10 @@ final class WindowSettings: ObservableObject {
     @Published var noteMode: WindowMode {
         didSet { UserDefaults.standard.set(noteMode.rawValue, forKey: "noteWindowMode"); changed.send() }
     }
+    /// 缩小成什么样：一条标签栏，或一个小圆（所有窗口一起）
+    @Published var collapseStyle: CollapseStyle {
+        didSet { UserDefaults.standard.set(collapseStyle.rawValue, forKey: "collapseStyle"); changed.send() }
+    }
     let changed = PassthroughSubject<Void, Never>()
     let dockChanged = PassthroughSubject<Void, Never>()
 
@@ -59,6 +63,7 @@ final class WindowSettings: ObservableObject {
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
+        collapseStyle = CollapseStyle(rawValue: UserDefaults.standard.string(forKey: "collapseStyle") ?? "") ?? .bar
         // 第一次用便签：跟计划窗口当时的固定方式一样，之后各管各的
         let pinnedNow = UserDefaults.standard.bool(forKey: "pinned"), deskNow = UserDefaults.standard.bool(forKey: "desktopMode")
         noteMode = WindowMode(rawValue: UserDefaults.standard.string(forKey: "noteWindowMode") ?? "")
@@ -93,6 +98,11 @@ final class PlanPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         // 缩小成一条时：按住这一条就能拖着走；双击放大；右边的放大按钮照常能点
+        // 小圆：按住拖着走，点一下（没拖动）就放大
+        if event.type == .leftMouseDown, let st = collapseState, st.isCircle {
+            trackCircleDrag(from: event, state: st)
+            return
+        }
         if event.type == .leftMouseDown, let st = collapseState, st.collapsed {
             let x = event.locationInWindow.x
             if x < frame.width - 44 {
@@ -110,6 +120,21 @@ final class PlanPanel: NSPanel {
             }
         }
         super.sendEvent(event)
+    }
+
+    /// 自己跟着鼠标挪窗口：这样能分清“拖动”和“点一下”
+    private func trackCircleDrag(from down: NSEvent, state: PanelState) {
+        let start = NSEvent.mouseLocation
+        let origin = frame.origin
+        var moved = false
+        while let e = nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let now = NSEvent.mouseLocation
+            let dx = now.x - start.x, dy = now.y - start.y
+            if !moved, hypot(dx, dy) > 3 { moved = true }
+            if moved { setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy)) }
+            if e.type == .leftMouseUp { break }
+        }
+        if !moved { state.expand() }
     }
 
     // 半透明时：不管点没点中，玻璃都按“没被点中”的磨砂样子画。
@@ -259,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let state = PanelState(title: title, icon: icon, autosave: autosave, normalMinSize: minSize)
         state.panel = p
         p.collapseState = state
+        state.onShapeChange = { [weak self, weak p] in if let p { self?.applyLook(to: p) } }
         // 最底下一层是玻璃（半透明时显示，像桌面小组件），上面放 SwiftUI 界面
         let container = NSView()
         let glass = Self.makeGlass()
@@ -360,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applyMode() {
-        for p in allPanels { applyMode(to: p); applyLook(to: p) }
+        for p in allPanels { p.collapseState?.restyle(); applyMode(to: p); applyLook(to: p) }
         rebuildMenu()
     }
 
@@ -397,11 +423,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func applyLook(to p: PlanPanel) {
         let on = WindowSettings.shared.translucent
+        // 缩成小圆时不要系统窗框（窗框是方的），不透明模式也一样，圆由界面自己画
+        let circle = p.collapseState?.isCircle == true
+        let frameless = on || circle
         let frame = p.frame
-        let mask = on ? Self.glassMask : Self.titledMask
+        let mask = frameless ? Self.glassMask : Self.titledMask
         if p.styleMask != mask {
             p.styleMask = mask
-            if !on {
+            if !frameless {
                 p.titleVisibility = .hidden
                 p.titlebarAppearsTransparent = true
             }
@@ -412,8 +441,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 小组件样式：只有点到输入框才接收键盘；点按钮、打勾、拖动都不会变成当前窗口，玻璃保持小组件的样子
         p.becomesKeyOnlyIfNeeded = on
         if on, p.isKeyWindow { p.resignKey() }
-        p.isOpaque = !on
-        p.backgroundColor = on ? .clear : .windowBackgroundColor
+        p.isOpaque = !frameless
+        p.backgroundColor = frameless ? .clear : .windowBackgroundColor
         p.appearance = on ? NSAppearance(named: .darkAqua) : nil     // 白字，跟系统小组件一样
         PanelState.setTrafficLights(p, hidden: on || p.collapseState?.collapsed == true)
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
@@ -421,11 +450,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 玻璃底下加一层深色：清透玻璃本身没有底色，背后一亮白字就看不清
             let alpha: CGFloat = [0, 0.28, 0.5][max(0, min(2, WindowSettings.shared.glassLevel))]
             let tint = NSColor(white: 0.08, alpha: alpha)
+            let radius: CGFloat = circle ? PanelState.circleSize / 2 : 22
             if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
                 g.tintColor = tint
+                g.cornerRadius = radius
             } else {
                 glass.wantsLayer = true
                 glass.layer?.backgroundColor = tint.cgColor
+                glass.layer?.cornerRadius = radius
             }
         }
         p.invalidateShadow()
@@ -548,6 +580,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         glassItem.state = WindowSettings.shared.translucent ? .on : .off
         menu.addItem(glassItem)
 
+        let styleItem = NSMenuItem(title: "缩小样式", action: nil, keyEquivalent: "")
+        let styleMenu = NSMenu()
+        for st in CollapseStyle.allCases {
+            let it = NSMenuItem(title: st.name, action: #selector(menuCollapseStyle(_:)), keyEquivalent: "")
+            it.representedObject = st.rawValue
+            it.state = WindowSettings.shared.collapseStyle == st ? .on : .off
+            it.target = self
+            styleMenu.addItem(it)
+        }
+        styleItem.submenu = styleMenu
+        menu.addItem(styleItem)
+
         let desk = NSMenuItem(title: "桌面模式（贴在桌面上）", action: #selector(menuDesktop), keyEquivalent: "")
         desk.state = WindowSettings.shared.desktopMode ? .on : .off
         menu.addItem(desk)
@@ -581,6 +625,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuPin() { WindowSettings.shared.pinned.toggle() }
     @objc private func menuDock() { WindowSettings.shared.showInDock.toggle() }
     @objc private func menuGlass() { WindowSettings.shared.translucent.toggle() }
+    @objc private func menuCollapseStyle(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let st = CollapseStyle(rawValue: raw) {
+            WindowSettings.shared.collapseStyle = st
+        }
+    }
     @objc private func menuDesktop() { WindowSettings.shared.desktopMode.toggle() }
 
     // MARK: - 导入 / 编辑用的独立窗口

@@ -3,16 +3,31 @@ import AppKit
 
 // MARK: - 窗口缩小成一条（钉在最前面时不挡东西）
 
+/// 缩小成什么样
+enum CollapseStyle: String, CaseIterable {
+    case bar      // 一条标签栏：图标 + 名字
+    case circle   // 一个小圆：只有图标
+
+    var name: String { self == .bar ? "标签栏（一条）" : "小圆" }
+}
+
 /// 一个浮动窗口的缩小状态
 final class PanelState: ObservableObject {
     @Published var collapsed = false
+    /// 现在缩成的样子（缩小时按设置定；设置改了会跟着换）
+    @Published private(set) var shape: CollapseStyle = .bar
     let title: String
     let icon: String
     let autosave: String              // 用来记住缩小前的大小（重启后也记得）
     var normalMinSize: NSSize         // 展开时的最小尺寸
     weak var panel: PlanPanel?
+    /// 变成小圆 / 变回来时，窗口外框要跟着换（由窗口那边设置）
+    var onShapeChange: (() -> Void)?
 
     static let barHeight: CGFloat = 40
+    static let circleSize: CGFloat = 52
+
+    var isCircle: Bool { collapsed && shape == .circle }
 
     init(title: String, icon: String, autosave: String, normalMinSize: NSSize) {
         self.title = title; self.icon = icon; self.autosave = autosave; self.normalMinSize = normalMinSize
@@ -24,14 +39,15 @@ final class PanelState: ObservableObject {
     func restore() {
         guard let p = panel, UserDefaults.standard.string(forKey: key) != nil else { return }
         collapsed = true
+        shape = WindowSettings.shared.collapseStyle
         Self.setTrafficLights(p, hidden: true)
-        p.minSize = NSSize(width: 200, height: Self.barHeight)
-        p.maxSize = NSSize(width: 10_000, height: Self.barHeight)
-        var f = p.frame
-        if f.height != Self.barHeight {
-            f.origin.y = f.maxY - Self.barHeight; f.size.height = Self.barHeight
-            p.setFrame(f, display: true)
-        }
+        onShapeChange?()
+        // 记住的位置已经是缩小后的样子时就别再挪
+        let f = p.frame
+        let now: CollapseStyle? = f.size == NSSize(width: Self.circleSize, height: Self.circleSize) ? .circle
+            : (f.height == Self.barHeight ? .bar : nil)
+        p.setFrame(collapsedFrame(from: f, current: now), display: true)
+        lockSize(p)
     }
 
     func toggle() { collapsed ? expand() : collapse() }
@@ -43,34 +59,100 @@ final class PanelState: ObservableObject {
         }
     }
 
+    /// 缩小后的窗口位置。
+    /// 一条：上边、左右不动，往上收。小圆：放在原来窗口的右上角（缩小按钮那里）。
+    /// current：已经缩小、只是换样子时，现在的那一条 / 小圆
+    private func collapsedFrame(from f: NSRect, current: CollapseStyle?) -> NSRect {
+        switch shape {
+        case .bar:
+            if current == .circle {
+                // 小圆换成一条：右上角对齐小圆，宽度用展开时的宽度
+                let w = savedFrame?.width ?? 320
+                return NSRect(x: f.maxX - w, y: f.maxY - Self.barHeight, width: w, height: Self.barHeight)
+            }
+            return NSRect(x: f.minX, y: f.maxY - Self.barHeight, width: f.width, height: Self.barHeight)
+        case .circle:
+            let d = Self.circleSize
+            let inset: CGFloat = current == nil ? 8 : 0
+            return NSRect(x: f.maxX - d - inset, y: f.maxY - d - inset, width: d, height: d)
+        }
+    }
+
+    private var savedFrame: NSRect? {
+        UserDefaults.standard.string(forKey: key).map(NSRectFromString).flatMap { $0.height > Self.barHeight ? $0 : nil }
+    }
+
+    /// 缩小时不能拖边框改大小（一条只能改宽度，小圆不能改）
+    private func lockSize(_ p: NSWindow) {
+        if shape == .circle {
+            let s = NSSize(width: Self.circleSize, height: Self.circleSize)
+            p.minSize = s; p.maxSize = s
+        } else {
+            p.minSize = NSSize(width: 200, height: Self.barHeight)
+            p.maxSize = NSSize(width: 10_000, height: Self.barHeight)
+        }
+    }
+
     func collapse() {
         guard let p = panel, !collapsed else { return }
         UserDefaults.standard.set(NSStringFromRect(p.frame), forKey: key)
         p.makeFirstResponder(nil)
-        collapsed = true
-        Self.setTrafficLights(p, hidden: true)
         let f = p.frame
-        p.minSize = NSSize(width: 200, height: Self.barHeight)
-        p.maxSize = NSSize(width: 10_000, height: Self.barHeight)
-        // 上边不动，往上收成一条
-        p.setFrame(NSRect(x: f.minX, y: f.maxY - Self.barHeight, width: f.width, height: Self.barHeight),
-                   display: true, animate: true)
+        collapsed = true
+        shape = WindowSettings.shared.collapseStyle
+        Self.setTrafficLights(p, hidden: true)
+        p.minSize = .zero
+        p.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        if shape == .circle {
+            // 换成没有窗框的样子后直接变成小圆（方窗框缩小的动画会露出方角）
+            onShapeChange?()
+            p.setFrame(collapsedFrame(from: f, current: nil), display: true)
+            onShapeChange?()
+        } else {
+            p.setFrame(collapsedFrame(from: f, current: nil), display: true, animate: true)
+        }
+        lockSize(p)
+    }
+
+    /// 缩小着的时候在设置里换了样子：一条 ↔ 小圆 直接换过去
+    func restyle() {
+        guard let p = panel, collapsed, shape != WindowSettings.shared.collapseStyle else { return }
+        let old = shape
+        shape = WindowSettings.shared.collapseStyle
+        p.minSize = .zero
+        p.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        p.setFrame(collapsedFrame(from: p.frame, current: old), display: true)
+        lockSize(p)
+        onShapeChange?()
     }
 
     func expand() {
         guard let p = panel, collapsed else { return }
-        let saved = UserDefaults.standard.string(forKey: key).map(NSRectFromString)
+        let size = savedFrame?.size ?? NSSize(width: max(p.frame.width, 320), height: 520)
         UserDefaults.standard.removeObject(forKey: key)
-        let size = (saved?.size).flatMap { $0.height > Self.barHeight ? $0 : nil } ?? NSSize(width: p.frame.width, height: 520)
         p.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         p.minSize = normalMinSize
-        // 从条现在的位置往下展开；屏幕下面放不下就往上挪
+        // 从现在的位置往下展开：一条是左边对齐，小圆是右上角对齐；放不下就挪进屏幕
         let cur = p.frame
-        var f = NSRect(x: cur.minX, y: cur.maxY - size.height, width: size.width, height: size.height)
-        if let v = (p.screen ?? NSScreen.main)?.visibleFrame, f.minY < v.minY { f.origin.y = v.minY }
+        let wasCircle = shape == .circle
+        let x = wasCircle ? cur.maxX + 8 - size.width : cur.minX
+        let top = wasCircle ? cur.maxY + 8 : cur.maxY
+        var f = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+        if let v = (p.screen ?? NSScreen.main)?.visibleFrame {
+            if f.maxY > v.maxY { f.origin.y = v.maxY - f.height }
+            if f.minY < v.minY { f.origin.y = v.minY }
+            if f.maxX > v.maxX { f.origin.x = v.maxX - f.width }
+            if f.minX < v.minX { f.origin.x = v.minX }
+        }
         collapsed = false
         Self.setTrafficLights(p, hidden: WindowSettings.shared.translucent)
-        p.setFrame(f, display: true, animate: true)
+        if wasCircle {
+            onShapeChange?()                  // 先换回原来的窗框
+            p.setFrame(f, display: true)
+            onShapeChange?()
+        } else {
+            p.setFrame(f, display: true, animate: true)
+        }
     }
 }
 
@@ -100,7 +182,11 @@ struct CollapsibleRoot<Content: View>: View {
         .clipped()
         // 这一条从窗口最顶上开始（不透明时也盖住标题栏那块，不然会被挤到下面看不见）
         .overlay(alignment: .top) {
-            if state.collapsed { CollapsedBar(state: state).ignoresSafeArea() }
+            if state.isCircle {
+                CollapsedCircle(state: state).ignoresSafeArea()
+            } else if state.collapsed {
+                CollapsedBar(state: state).ignoresSafeArea()
+            }
         }
         .environment(\.panelState, state)
     }
@@ -131,9 +217,32 @@ struct CollapsedBar: View {
     }
 }
 
+/// 缩成小圆：只有图标。按住拖动，点一下放大（在窗口那边处理：PlanPanel.sendEvent）
+struct CollapsedCircle: View {
+    @ObservedObject var state: PanelState
+    @EnvironmentObject var settings: WindowSettings
+
+    var body: some View {
+        ZStack {
+            // 半透明时底下是窗口的玻璃（已经切成圆的）；不透明时自己画一个圆
+            if !settings.translucent {
+                Circle().fill(.regularMaterial)
+                Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+            }
+            Image(systemName: state.icon)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(state.icon == "camera.macro" ? Color.pink : .secondary)
+        }
+        .frame(width: PanelState.circleSize, height: PanelState.circleSize)
+        .contentShape(Circle())
+        .help("\(state.title)：点一下放大，按住可以拖动")
+    }
+}
+
 /// 缩小按钮（放在每个窗口右上角，钉住按钮旁边）
 struct CollapseButton: View {
     @Environment(\.panelState) private var state
+    @EnvironmentObject var settings: WindowSettings
 
     var body: some View {
         if let state {
@@ -141,7 +250,7 @@ struct CollapseButton: View {
                 Image(systemName: "arrow.down.right.and.arrow.up.left")
             }
             .buttonStyle(.borderless)
-            .help("缩小成一条（钉在最前面时不挡东西）")
+            .help(settings.collapseStyle == .circle ? "缩小成小圆（钉在最前面时不挡东西）" : "缩小成一条（钉在最前面时不挡东西）")
         }
     }
 }
