@@ -81,6 +81,22 @@ enum LoginItem {
         } catch {
             NSLog("DailyPlan 开机启动设置失败：\(error.localizedDescription)")
         }
+        // 只有系统真的允许了才记下位置：在系统设置里关着时，系统不让改登记，等打开后下次启动再按新位置登记
+        let ok = on && SMAppService.mainApp.status == .enabled
+        UserDefaults.standard.set(ok ? Bundle.main.bundlePath : nil, forKey: pathKey)
+    }
+
+    private static let pathKey = "loginItemPath"
+
+    /// 启动时登记开机启动。App 挪了位置（比如从项目文件夹挪到“应用程序”）：
+    /// 系统还记着旧位置，光再登记一次不会改，所以先取消再按现在的位置重新登记。
+    /// 在系统设置的“登录项”里被关掉时系统不让改，只照常登记一次（不反复取消再登记，免得一直弹通知）
+    static func registerAtCurrentLocation() {
+        let here = Bundle.main.bundlePath
+        if SMAppService.mainApp.status == .enabled, UserDefaults.standard.string(forKey: pathKey) != here {
+            try? SMAppService.mainApp.unregister()
+        }
+        set(true)
     }
 }
 
@@ -97,6 +113,13 @@ final class PlanPanel: NSPanel {
     var endsTypingOnOtherClick = false
 
     override func sendEvent(_ event: NSEvent) {
+        // 按在边上的调大小细条：直接交给细条。不然贴着最边上那 3 点会先被系统拿走，
+        // 系统在 App 不是当前在用的时候不调大小，结果要么没反应、要么挪了窗口
+        if event.type == .leftMouseDown, let cv = contentView, let sv = cv.superview,
+           let h = cv.hitTest(sv.convert(event.locationInWindow, from: nil)) as? ResizeHandle {
+            h.mouseDown(with: event)
+            return
+        }
         // 缩小成一条时：按住这一条就能拖着走；双击放大；右边的放大按钮照常能点
         // 小圆：按住拖着走，点一下（没拖动）就放大
         if event.type == .leftMouseDown, let st = collapseState, st.isCircle {
@@ -144,6 +167,16 @@ final class PlanPanel: NSPanel {
     @objc func _hasKeyAppearance() -> Bool { lookAnswer("_hasKeyAppearance") }
     @objc func _hasMainAppearance() -> Bool { lookAnswer("_hasMainAppearance") }
 
+    /// 没有窗框时，系统只在 App 是当前在用的、或窗口钉在最前面时，才让贴边那 3 点调大小（还会告诉系统那里“按住能挪窗口”）。
+    /// 这里告诉系统：能调大小就一直让调（缩小成一条 / 小圆时不让）。同样是系统内部的问法，以后不问了也不会出错
+    @objc func _shouldShowResizeCursor() -> Bool {
+        if !styleMask.contains(.titled), styleMask.contains(.resizable), collapseState?.collapsed != true { return true }
+        let sel = NSSelectorFromString("_shouldShowResizeCursor")
+        guard let m = class_getInstanceMethod(NSPanel.self, sel) else { return false }
+        typealias Original = @convention(c) (AnyObject, Selector) -> Bool
+        return unsafeBitCast(method_getImplementation(m), to: Original.self)(self, sel)
+    }
+
     private func lookAnswer(_ name: String) -> Bool {
         if WindowSettings.shared.translucent { return false }
         // 不透明：调用系统原本的做法
@@ -172,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        BackgroundCursor.enable()
         applyDock(show: false)
         makePanel()
         makeStatusItem()
@@ -199,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // 默认开机启动；每次启动都按当前 App 位置重新登记（挪到“应用程序”后也能跟着走）
         if !UserDefaults.standard.bool(forKey: "loginItemUserDisabled") {
-            LoginItem.set(true)
+            LoginItem.registerAtCurrentLocation()
         }
 
         // 别的 App 全屏（比如看视频）时把窗口藏起来，退出全屏再放回来
@@ -301,6 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.autoresizingMask = [.width, .height]
         container.addSubview(host)
         p.contentView = container
+        // 没有窗框（半透明）时四边四角加上调大小的细条（见 ResizeHandle）
+        ResizeHandle.install(in: container)
         applyLook(to: p)
 
         // 位置：记住用户拖到的位置；第一次默认放右上角（单独窗口往左错开，不叠在主窗口上）
@@ -437,6 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             p.setFrame(frame, display: true)      // 换窗框时位置和大小不变
         }
         p.isMovableByWindowBackground = true
+        // 有窗框时系统自己能调大小，细条藏起来
+        for v in p.contentView?.subviews ?? [] where v is ResizeHandle { v.isHidden = !frameless }
         p.hasShadow = true
         // 小组件样式：只有点到输入框才接收键盘；点按钮、打勾、拖动都不会变成当前窗口，玻璃保持小组件的样子
         p.becomesKeyOnlyIfNeeded = on
@@ -658,6 +696,136 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 /// 判断某块屏幕现在是不是别的 App 的全屏画面。
 /// 窗口设成“在每个桌面都显示”，系统也把全屏画面当成一个桌面，所以要自己判断。
 /// 用的是系统内部记录的“当前桌面类型”（4 = 全屏）；以后系统不提供了，就当作不是全屏，窗口照常显示。
+/// 默认只有当前在用的 App 能改鼠标样子；窗口不钉住、App 在后台时，放到边上箭头也不变。
+/// 打开系统的“在后台也能改鼠标”开关（系统内部的接口，以后没有了也只是不起作用，不会出错）
+/// 没有窗框（半透明）的窗口边上那一圈调大小的细条。
+/// 系统给没窗框的窗口留的调大小边只有 3 点宽，而且 App 不是当前在用的、窗口又没钉住时不显示箭头，
+/// 一拖就被当成挪窗口。这些细条不算“按住能挪窗口”的地方，鼠标放上去先变箭头，按住拖就改大小。
+final class ResizeHandle: NSView {
+    let ex: Int, ey: Int                  // 哪条边：ex -1 左 / 1 右 / 0，ey -1 下 / 1 上 / 0
+    static let thickness: CGFloat = 6, corner: CGFloat = 16
+
+    init(ex: Int, ey: Int) { self.ex = ex; self.ey = ey; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// 四边四角各放一条，跟着窗口大小走
+    static func install(in container: NSView) {
+        let b = container.bounds, t = thickness, c = corner
+        func add(_ ex: Int, _ ey: Int, _ f: NSRect, _ mask: NSView.AutoresizingMask) {
+            let h = ResizeHandle(ex: ex, ey: ey)
+            h.frame = f; h.autoresizingMask = mask
+            container.addSubview(h)
+        }
+        add(-1, 0, NSRect(x: 0, y: c, width: t, height: b.height - 2 * c), [.height, .maxXMargin])
+        add(1, 0, NSRect(x: b.width - t, y: c, width: t, height: b.height - 2 * c), [.height, .minXMargin])
+        add(0, -1, NSRect(x: c, y: 0, width: b.width - 2 * c, height: t), [.width, .maxYMargin])
+        add(0, 1, NSRect(x: c, y: b.height - t, width: b.width - 2 * c, height: t), [.width, .minYMargin])
+        add(-1, -1, NSRect(x: 0, y: 0, width: c, height: c), [.maxXMargin, .maxYMargin])
+        add(1, -1, NSRect(x: b.width - c, y: 0, width: c, height: c), [.minXMargin, .maxYMargin])
+        add(-1, 1, NSRect(x: 0, y: b.height - c, width: c, height: c), [.maxXMargin, .minYMargin])
+        add(1, 1, NSRect(x: b.width - c, y: b.height - c, width: c, height: c), [.minXMargin, .minYMargin])
+    }
+
+    /// 角上那块只有贴着两条边的 L 形算数，里面的地方照样点得到按钮
+    private func inZone(_ p: NSPoint) -> Bool {
+        guard ex != 0 && ey != 0 else { return true }
+        let t = Self.thickness
+        let nearX = ex < 0 ? p.x < t : p.x > bounds.width - t
+        let nearY = ey < 0 ? p.y < t : p.y > bounds.height - t
+        return nearX || nearY
+    }
+
+    private var active: Bool {
+        guard let w = window as? PlanPanel, !isHidden else { return false }
+        return w.collapseState?.collapsed != true && w.styleMask.contains(.resizable)
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }       // 关键：这里按下不挪窗口
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard active, let sv = superview else { return nil }
+        let p = convert(point, from: sv)
+        return bounds.contains(p) && inZone(p) ? self : nil
+    }
+
+    var cursor: NSCursor {
+        if #available(macOS 15.0, *) {
+            let pos: NSCursor.FrameResizePosition
+            switch (ex, ey) {
+            case (-1, 1): pos = .topLeft
+            case (1, 1): pos = .topRight
+            case (-1, -1): pos = .bottomLeft
+            case (1, -1): pos = .bottomRight
+            case (-1, 0): pos = .left
+            case (1, 0): pos = .right
+            case (0, 1): pos = .top
+            default: pos = .bottom
+            }
+            return NSCursor.frameResize(position: pos, directions: .all)
+        }
+        return ey == 0 ? .resizeLeftRight : .resizeUpDown
+    }
+
+    // 鼠标放上去就变箭头（App 在后台也要变：见 BackgroundCursor）
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func resetCursorRects() { if active { addCursorRect(bounds, cursor: cursor) } }
+    private func updateCursor(_ e: NSEvent) {
+        guard active else { return }
+        let p = convert(e.locationInWindow, from: nil)
+        if bounds.contains(p) && inZone(p) { cursor.set(); showing = true }
+        else if showing { NSCursor.arrow.set(); showing = false }
+    }
+    private var showing = false
+    override func cursorUpdate(with e: NSEvent) { updateCursor(e) }
+    override func mouseEntered(with e: NSEvent) { updateCursor(e) }
+    override func mouseMoved(with e: NSEvent) { updateCursor(e) }
+    override func mouseExited(with e: NSEvent) { if showing { NSCursor.arrow.set(); showing = false } }
+
+    /// 鼠标在屏幕上的位置（测试时换成假的）
+    static var mouseLocation: () -> NSPoint = { NSEvent.mouseLocation }
+
+    /// 按住拖：跟着鼠标改窗口大小，对边不动，不小于最小尺寸
+    override func mouseDown(with event: NSEvent) {
+        guard let w = window else { return }
+        let start = Self.mouseLocation(), f0 = w.frame
+        let minS = w.minSize, maxS = w.maxSize
+        cursor.push()
+        defer { NSCursor.pop() }
+        while let ev = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let now = Self.mouseLocation()
+            let dx = now.x - start.x, dy = now.y - start.y
+            var f = f0
+            if ex != 0 {
+                f.size.width = max(minS.width, min(maxS.width, f0.width + (ex > 0 ? dx : -dx)))
+                if ex < 0 { f.origin.x = f0.maxX - f.width }
+            }
+            if ey != 0 {
+                f.size.height = max(minS.height, min(maxS.height, f0.height + (ey > 0 ? dy : -dy)))
+                if ey < 0 { f.origin.y = f0.maxY - f.height }
+            }
+            if f != w.frame { w.setFrame(f, display: true) }
+            if ev.type == .leftMouseUp { break }
+        }
+    }
+}
+
+enum BackgroundCursor {
+    private typealias MainConnection = @convention(c) () -> Int32
+    private typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+
+    static func enable() {
+        let h = dlopen(nil, RTLD_NOW)
+        guard let a = dlsym(h, "CGSMainConnectionID"), let b = dlsym(h, "CGSSetConnectionProperty") else { return }
+        let cid = unsafeBitCast(a, to: MainConnection.self)()
+        _ = unsafeBitCast(b, to: SetProperty.self)(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+    }
+}
+
 enum FullScreenSpace {
     private typealias MainConnection = @convention(c) () -> Int32
     private typealias CopySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
