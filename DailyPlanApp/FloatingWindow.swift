@@ -1178,13 +1178,12 @@ extension NSSize: @retroactive Hashable {
 
 /// 跟着桌面上的系统小组件一起显示 / 藏起来（只在“贴在桌面”模式）：
 /// 打开调度中心（三指 / 四指上划）时系统小组件会藏起来，每日计划也跟着藏；显示桌面时它们都留着。
-/// 系统没有“调度中心打开了”的通知，所以每秒看几次系统小组件的窗口还在不在屏幕上
+/// 系统没有“调度中心打开了”的通知。调度中心一打开，程序坞就盖上一个全屏窗口（显示桌面时没有），
+/// 每 0.1 秒看一眼它在不在，手势一开始就能发现（以前是等系统小组件的窗口消失，要等动画放完，慢半拍）
 final class WidgetFollower {
     static let shared = WidgetFollower()
     private var timer: Timer?
     private var panels: [PlanPanel] = []
-    private var widgetIDs: Set<Int> = []
-    private var lastScan = Date.distantPast
     private var hidden = false
 
     func update(_ all: [PlanPanel]) {
@@ -1196,30 +1195,26 @@ final class WidgetFollower {
             timer?.invalidate(); timer = nil
             setHidden(false, all)
         } else if timer == nil {
-            let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
+            let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
             RunLoop.main.add(t, forMode: .common)
             timer = t
         }
     }
 
-    private func tick() {
-        // 系统小组件是哪些窗口：隔几秒重新找一次（加了 / 删了小组件）
-        if Date().timeIntervalSince(lastScan) > 3 {
-            lastScan = Date()
-            let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
-            widgetIDs = Set(all.compactMap { w -> Int? in
-                guard let pid = w[kCGWindowOwnerPID as String] as? pid_t,
-                      NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.notificationcenterui",
-                      let b = w[kCGWindowBounds as String] as? [String: CGFloat],
-                      let wd = b["Width"], let ht = b["Height"], wd >= 100, ht >= 100, wd < 1000, ht < 1000,
-                      let layer = w[kCGWindowLayer as String] as? Int, layer < 0 else { return nil }
-                return w[kCGWindowNumber as String] as? Int
-            })
+    static func missionControlOpen() -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let screens = NSScreen.screens.map(\.frame.size)
+        return list.contains { w in
+            guard (w[kCGWindowOwnerName as String] as? String).map({ $0 == "Dock" || $0 == "程序坞" }) == true,
+                  (w[kCGWindowLayer as String] as? Int ?? 0) > 0,
+                  let b = w[kCGWindowBounds as String] as? [String: Any],
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
+            return screens.contains { abs($0.width - r.width) < 1 && abs($0.height - r.height) < 1 }
         }
-        guard !widgetIDs.isEmpty else { setHidden(false, panels); return }   // 桌面上没有系统小组件：没法跟，照常显示
-        let on = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        let anyShown = on.contains { widgetIDs.contains($0[kCGWindowNumber as String] as? Int ?? -1) }
-        setHidden(!anyShown, panels)
+    }
+
+    private func tick() {
+        setHidden(Self.missionControlOpen(), panels)
     }
 
     private func setHidden(_ h: Bool, _ ps: [PlanPanel]) {
@@ -1228,7 +1223,7 @@ final class WidgetFollower {
         for p in ps {
             p.ignoresMouseEvents = h
             NSAnimationContext.runAnimationGroup { c in
-                c.duration = 0.2
+                c.duration = h ? 0.12 : 0.25
                 p.animator().alphaValue = h ? 0 : 1
             }
         }
