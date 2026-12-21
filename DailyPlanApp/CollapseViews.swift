@@ -13,7 +13,13 @@ enum CollapseStyle: String, CaseIterable {
 
 /// 一个浮动窗口的缩小状态
 final class PanelState: ObservableObject {
-    @Published var collapsed = false
+    /// 不用时“退后”了（内容变灰、背景去掉底色）
+    var receded = false {
+        didSet { if oldValue != receded { onShapeChange?() } }
+    }
+    @Published var collapsed = false {
+        didSet { if oldValue != collapsed { onShapeChange?() } }      // 窗口外框、调大小的细条跟着换
+    }
     /// 现在缩成的样子（缩小时按设置定；设置改了会跟着换）
     @Published private(set) var shape: CollapseStyle = .bar
     let title: String
@@ -29,6 +35,11 @@ final class PanelState: ObservableObject {
 
     var isCircle: Bool { collapsed && shape == .circle }
 
+    /// 设置里给这个窗口选的缩小样式（便签和计划分开选）
+    var wantedStyle: CollapseStyle {
+        autosave == "DailyPlanNote" ? WindowSettings.shared.noteCollapseStyle : WindowSettings.shared.collapseStyle
+    }
+
     init(title: String, icon: String, autosave: String, normalMinSize: NSSize) {
         self.title = title; self.icon = icon; self.autosave = autosave; self.normalMinSize = normalMinSize
     }
@@ -39,7 +50,7 @@ final class PanelState: ObservableObject {
     func restore() {
         guard let p = panel, UserDefaults.standard.string(forKey: key) != nil else { return }
         collapsed = true
-        shape = WindowSettings.shared.collapseStyle
+        shape = wantedStyle
         Self.setTrafficLights(p, hidden: true)
         onShapeChange?()
         // 记住的位置已经是缩小后的样子时就别再挪
@@ -99,7 +110,7 @@ final class PanelState: ObservableObject {
         p.makeFirstResponder(nil)
         let f = p.frame
         collapsed = true
-        shape = WindowSettings.shared.collapseStyle
+        shape = wantedStyle
         Self.setTrafficLights(p, hidden: true)
         p.minSize = .zero
         p.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -116,9 +127,9 @@ final class PanelState: ObservableObject {
 
     /// 缩小着的时候在设置里换了样子：一条 ↔ 小圆 直接换过去
     func restyle() {
-        guard let p = panel, collapsed, shape != WindowSettings.shared.collapseStyle else { return }
+        guard let p = panel, collapsed, shape != wantedStyle else { return }
         let old = shape
-        shape = WindowSettings.shared.collapseStyle
+        shape = wantedStyle
         p.minSize = .zero
         p.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         p.setFrame(collapsedFrame(from: p.frame, current: old), display: true)
@@ -173,6 +184,7 @@ struct CollapsibleRoot<Content: View>: View {
     var body: some View {
         ZStack(alignment: .top) {
             content
+                .modifier(RecedeEffect())
                 .opacity(state.collapsed ? 0 : 1)
                 .allowsHitTesting(!state.collapsed)
                 .accessibilityHidden(state.collapsed)
@@ -250,7 +262,49 @@ struct CollapseButton: View {
                 Image(systemName: "arrow.down.right.and.arrow.up.left")
             }
             .buttonStyle(.borderless)
-            .help(settings.collapseStyle == .circle ? "缩小成小圆（钉在最前面时不挡东西）" : "缩小成一条（钉在最前面时不挡东西）")
+            .help(state.wantedStyle == .circle ? "缩小成小圆（钉在最前面时不挡东西）" : "缩小成一条（钉在最前面时不挡东西）")
         }
+    }
+}
+
+
+// MARK: - 不用时“退后”（像 Mac 桌面小组件）
+
+/// 现在在用的是不是别的 App（不是每日计划，也不是点了桌面）
+final class FrontApp: ObservableObject {
+    static let shared = FrontApp()
+    @Published private(set) var otherAppInFront = false
+    private init() {
+        update(NSWorkspace.shared.frontmostApplication)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { [weak self] n in
+            self?.update(n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        }
+    }
+    private func update(_ app: NSRunningApplication?) {
+        let id = app?.bundleIdentifier
+        // 点桌面 = 访达在最前面；这时和用每日计划时一样，显示原来的颜色
+        otherAppInFront = id != nil && id != Bundle.main.bundleIdentifier && id != "com.apple.finder"
+    }
+}
+
+/// 半透明（小组件样式）时：你在用别的 App、鼠标也不在窗口上，就像 Mac 桌面小组件那样“退后”——
+/// 内容变成不透明的灰色（按苹果的说法用灰阶，不用白色加透明），背景去掉底色只剩模糊；
+/// 鼠标放上来、回到桌面或用每日计划时，马上恢复
+struct RecedeEffect: ViewModifier {
+    @EnvironmentObject var settings: WindowSettings
+    @Environment(\.panelState) private var panelState
+    @ObservedObject private var front = FrontApp.shared
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        let receded = settings.translucent && front.otherAppInFront && !hovering
+        content
+            .saturation(receded ? 0 : 1)
+            .brightness(receded ? -0.18 : 0)
+            .animation(.easeOut(duration: 0.3), value: receded)
+            .onHover { hovering = $0 }
+            .onAppear { panelState?.receded = receded }
+            .onChange(of: receded) { _, r in panelState?.receded = r }
     }
 }

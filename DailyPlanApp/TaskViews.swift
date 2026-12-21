@@ -87,7 +87,7 @@ struct TaskRowView: View {
                         .foregroundStyle(row.done ? .secondary : .primary)
                         .multilineTextAlignment(.leading)
                     if let r = row.rule {
-                        Image(systemName: "repeat").font(.caption2).foregroundStyle(.secondary)
+                        Image(systemName: "repeat").font(.subheadline).foregroundStyle(.secondary)
                             .help(r.frequency.summary)
                     }
                     Spacer(minLength: 0)
@@ -168,21 +168,21 @@ struct TaskEditor: View {
                             DatePicker("", selection: $end, displayedComponents: .date).labelsHidden()
                         } else {
                             Text("不设就到这本书结束（\(DateUtil.short(plan.endDate))）")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
             } else {
                 Text("只改今天这一次：频率不变，以后还是原来的样子。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
 
-            Text("不会改原计划；打勾不影响打卡。").font(.caption).foregroundStyle(.secondary)
+            Text("不会改原计划；打勾不影响打卡。").font(.subheadline).foregroundStyle(.secondary)
 
             HStack {
                 if let row {
                     Text(row.rule.map { "现在：\($0.frequency.summary)" } ?? "现在：仅这一天")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("取消", action: close).keyboardShortcut(.cancelAction)

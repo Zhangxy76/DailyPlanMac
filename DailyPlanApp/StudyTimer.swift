@@ -96,24 +96,24 @@ struct StudyTimerView: View {
         HStack(spacing: 8) {
             Image(systemName: "timer").foregroundStyle(timer.running ? Color.accentColor : .secondary)
             if timer.finished {
-                Text("时间到（\(Int(timer.total / 60)) 分钟）").font(.caption)
+                Text("时间到（\(Int(timer.total / 60)) 分钟）").font(.subheadline)
                 Spacer()
                 Button("再来一次") { timer.start(minutes: Int(timer.total / 60)) }
                 Button("好") { timer.stop() }
             } else if timer.active {
                 Text(format(timer.remaining)).font(.callout.monospacedDigit())
-                Text("/ \(Int(timer.total / 60)) 分钟").font(.caption).foregroundStyle(.secondary)
+                Text("/ \(Int(timer.total / 60)) 分钟").font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
                 Button(timer.running ? "暂停" : "继续") { timer.running ? timer.pause() : timer.resume() }
                 Button { timer.stop() } label: { Image(systemName: "xmark") }.help("结束这次计时")
             } else {
-                Text("计时").font(.caption).foregroundStyle(.secondary)
+                Text("计时").font(.subheadline).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 ForEach(StudyTimer.presets, id: \.self) { m in
                     Button("\(m)") { timer.start(minutes: m) }
                         .help("计时 \(m) 分钟")
                 }
-                Text("分钟").font(.caption2).foregroundStyle(.secondary)
+                Text("分钟").font(.subheadline).foregroundStyle(.secondary)
                 Button("自定义") { showCustom = true }
                     .popover(isPresented: $showCustom, arrowEdge: .bottom) { CustomTimerForm { showCustom = false } }
             }

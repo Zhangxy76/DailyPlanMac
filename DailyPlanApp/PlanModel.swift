@@ -118,6 +118,10 @@ struct Plan: Codable, Identifiable, Hashable {
     var importStartDate: String? = nil
     var archived = false              // 归档后在书架上收进“已归档”
     var bookNote = ""                 // 书的备注：学习网站、资料、注意事项，进书就能看到
+    var alias = ""                    // 简称：“今天要做”里每行前面显示它（没有就显示“学什么”）
+
+    /// “今天要做”里每行前面的那几个字
+    var rowLabel: String { alias.isEmpty ? "学什么" : alias }
 
     var endDate: String { days.last?.date ?? startDate }
 
@@ -159,7 +163,7 @@ struct Plan: Codable, Identifiable, Hashable {
         self.bookNote = bookNote
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, startDate, days, rawText, importStartDate, archived, bookNote }
+    enum CodingKeys: String, CodingKey { case id, name, startDate, days, rawText, importStartDate, archived, bookNote, alias }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -171,6 +175,7 @@ struct Plan: Codable, Identifiable, Hashable {
         importStartDate = try c.decodeIfPresent(String.self, forKey: .importStartDate)
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         bookNote = try c.decodeIfPresent(String.self, forKey: .bookNote) ?? ""
+        alias = try c.decodeIfPresent(String.self, forKey: .alias) ?? ""
     }
 }
 

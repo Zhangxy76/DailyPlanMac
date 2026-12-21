@@ -28,7 +28,13 @@ final class WindowSettings: ObservableObject {
     @Published var glassLevel: Int {
         didSet { UserDefaults.standard.set(glassLevel, forKey: "glassLevel"); changed.send() }
     }
-    static let glassLevelNames = ["系统原样（像小组件）", "加一点深色", "再深一些（亮色背景也看得清）"]
+    /// 半透明时背后的模糊程度（系统玻璃本身太糊，自己定一个轻一点的）
+    @Published var glassBlur: Int {
+        didSet { UserDefaults.standard.set(glassBlur, forKey: "glassBlur"); changed.send() }
+    }
+    static let glassBlurNames = ["少一点", "像系统小组件", "多一点"]
+    static let glassBlurRadius: [Int32] = [5, 10, 18]
+    static let glassLevelNames = ["最透（像小组件）", "加一点底色", "再浓一些（背后很花也看得清）"]
     /// 书架顶部显示“今天要做”汇总（所有在学的书的今天）
     @Published var showTodaySummary: Bool {
         didSet { UserDefaults.standard.set(showTodaySummary, forKey: "showTodaySummary") }
@@ -48,6 +54,10 @@ final class WindowSettings: ObservableObject {
     @Published var collapseStyle: CollapseStyle {
         didSet { UserDefaults.standard.set(collapseStyle.rawValue, forKey: "collapseStyle"); changed.send() }
     }
+    /// 便签窗口的缩小样式：和计划窗口分开选
+    @Published var noteCollapseStyle: CollapseStyle {
+        didSet { UserDefaults.standard.set(noteCollapseStyle.rawValue, forKey: "noteCollapseStyle"); changed.send() }
+    }
     let changed = PassthroughSubject<Void, Never>()
     let dockChanged = PassthroughSubject<Void, Never>()
 
@@ -60,10 +70,14 @@ final class WindowSettings: ObservableObject {
         showTodaySummary = UserDefaults.standard.bool(forKey: "showTodaySummary")
         translucent = UserDefaults.standard.bool(forKey: "translucent")
         glassLevel = UserDefaults.standard.object(forKey: "glassLevel") as? Int ?? 0
+        glassBlur = UserDefaults.standard.object(forKey: "glassBlur") as? Int ?? 1
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
-        collapseStyle = CollapseStyle(rawValue: UserDefaults.standard.string(forKey: "collapseStyle") ?? "") ?? .bar
+        let planStyle = CollapseStyle(rawValue: UserDefaults.standard.string(forKey: "collapseStyle") ?? "") ?? .bar
+        collapseStyle = planStyle
+        // 以前只有一个设置：便签先沿用它
+        noteCollapseStyle = CollapseStyle(rawValue: UserDefaults.standard.string(forKey: "noteCollapseStyle") ?? "") ?? planStyle
         // 第一次用便签：跟计划窗口当时的固定方式一样，之后各管各的
         let pinnedNow = UserDefaults.standard.bool(forKey: "pinned"), deskNow = UserDefaults.standard.bool(forKey: "desktopMode")
         noteMode = WindowMode(rawValue: UserDefaults.standard.string(forKey: "noteWindowMode") ?? "")
@@ -164,6 +178,34 @@ final class PlanPanel: NSPanel {
     // 系统会在窗口被点中（变成当前窗口）时把玻璃切成清透的样子，这几个是系统问“要不要画成点中样子”的地方。
     // 不透明模式照原样交给系统。这些是系统内部的问法，以后系统不再问了也只是不起作用，不会出错。
     @objc func _hasActiveAppearance() -> Bool { lookAnswer("_hasActiveAppearance") }
+
+    /// 没窗框时窗口外形的圆角（0 = 系统默认）。系统按这个外形画阴影、做背后的模糊，
+    /// 不设的话系统用自己的小圆角，和玻璃的大圆角对不上，四角会多出一圈深色的边
+    var shapeRadius: CGFloat = 0 {
+        didSet {
+            guard shapeRadius != oldValue else { return }
+            let sel = NSSelectorFromString("_cornerMaskChanged")
+            if responds(to: sel) { perform(sel) }
+            invalidateShadow()
+        }
+    }
+    @objc func _cornerMask() -> NSImage? {
+        guard shapeRadius > 0 else {
+            let sel = NSSelectorFromString("_cornerMask")
+            guard let m = class_getInstanceMethod(NSPanel.self, sel) else { return nil }
+            typealias Original = @convention(c) (AnyObject, Selector) -> NSImage?
+            return unsafeBitCast(method_getImplementation(m), to: Original.self)(self, sel)
+        }
+        let r = shapeRadius, side = r * 2 + 1
+        let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        img.resizingMode = .stretch
+        return img
+    }
     @objc func _hasKeyAppearance() -> Bool { lookAnswer("_hasKeyAppearance") }
     @objc func _hasMainAppearance() -> Bool { lookAnswer("_hasMainAppearance") }
 
@@ -226,6 +268,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.applyMode() }
             .store(in: &bag)
+
+        // 点具体事项弹出的详情框：窗口贴在桌面（或是普通窗口）时，弹框跟着窗口在很低的一层，会被桌面小组件、别的窗口挡住。
+        // 弹出来时把整个窗口临时提到最前面（弹框还连着窗口，跟着走）；关掉后窗口回原来那层。
+        // 小组件样式下 App 一直在后台，系统不会因为点了外面就关掉弹框，所以自己听鼠标：点到弹框外面就关
+        NotificationCenter.default.addObserver(forName: NSPopover.willShowNotification, object: nil, queue: .main) { [weak self] n in
+            guard let pop = n.object as? NSPopover else { return }
+            DispatchQueue.main.async {
+                guard let self, let w = pop.contentViewController?.view.window, let parent = w.parent,
+                      parent.level < .floating else { return }
+                parent.level = .floating
+                let closeIfOutside: (NSEvent) -> Void = { [weak pop, weak w] e in
+                    guard let pop, let w, pop.isShown else { return }
+                    let pt = e.window.map { $0.convertPoint(toScreen: e.locationInWindow) } ?? NSEvent.mouseLocation
+                    if !w.frame.contains(pt) { pop.performClose(nil) }
+                }
+                self.popoverMonitors[ObjectIdentifier(pop)] = [
+                    NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { closeIfOutside($0) } as Any,
+                    NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { closeIfOutside($0); return $0 } as Any]
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: nil, queue: .main) { [weak self] n in
+            guard let self, let pop = n.object as? NSPopover,
+                  let ms = self.popoverMonitors.removeValue(forKey: ObjectIdentifier(pop)) else { return }
+            ms.forEach(NSEvent.removeMonitor)
+            self.applyMode()          // 窗口回到原来那层（贴在桌面 / 普通）
+        }
+
+        // 系统换浅色 / 深色（早上 / 晚上自动换）：玻璃的底色跟着换
+        appearanceObs = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.applyMode() }
+        }
         WindowSettings.shared.dockChanged
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.applyDock(show: true) }
@@ -299,9 +372,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// 浮动窗口的公共做法：主窗口和每本书的单独窗口都用它
     private func makeFloatingPanel<V: View>(title: String, autosave: String, offset: CGFloat, root: V,
-                                            size: NSSize = NSSize(width: 360, height: 520),
+                                            size: NSSize = WidgetSize.large,
                                             icon: String = "calendar",
-                                            minSize: NSSize = NSSize(width: 300, height: 360)) -> PlanPanel {
+                                            minSize: NSSize = WidgetSize.small) -> PlanPanel {
         let p = PlanPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
@@ -321,6 +394,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state.onShapeChange = { [weak self, weak p] in if let p { self?.applyLook(to: p) } }
         // 最底下一层是玻璃（半透明时显示，像桌面小组件），上面放 SwiftUI 界面
         let container = NSView()
+        // 玻璃下面一层底色：自己定模糊程度时，系统只模糊有颜色的地方，所以这层一直有一点点颜色
+        let tintView = NSView(frame: container.bounds)
+        tintView.autoresizingMask = [.width, .height]
+        tintView.identifier = Self.tintID
+        tintView.wantsLayer = true
+        tintView.layer?.masksToBounds = true
+        container.addSubview(tintView)
         let glass = Self.makeGlass()
         glass.frame = container.bounds
         glass.autoresizingMask = [.width, .height]
@@ -347,6 +427,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         p.setFrameAutosaveName(autosave)
+        // 以前存下的大小不是小组件尺寸的话，打开时吸到最近的一种（缩着的窗口放大时再说）
+        if UserDefaults.standard.string(forKey: "collapsedFrame-\(autosave)") == nil {
+            // 上一版用的是 iPhone 的尺寸，换成对应的 Mac 小组件尺寸
+            let old: [NSSize: NSSize] = [NSSize(width: 170, height: 170): WidgetSize.small, NSSize(width: 364, height: 170): WidgetSize.medium,
+                                         NSSize(width: 364, height: 382): WidgetSize.large, NSSize(width: 772, height: 382): WidgetSize.extraLarge]
+            var f = p.frame
+            if let n = old[f.size] { f.origin.y = f.maxY - n.height; f.size = n }
+            p.setFrame(WidgetSize.snap(f, keepRight: false, keepTop: true), display: false)
+        }
         state.restore()                  // 上次退出时是缩小的，接着缩小
         return p
     }
@@ -383,8 +472,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         let p = makeFloatingPanel(title: "今日便签", autosave: "DailyPlanNote", offset: 376,
-                                  root: DailyNoteWindowView(), size: NSSize(width: 340, height: 460),
-                                  icon: "camera.macro", minSize: NSSize(width: 280, height: 300))
+                                  root: DailyNoteWindowView(), size: WidgetSize.large,
+                                  icon: "camera.macro")
         p.endsTypingOnOtherClick = true
         notePanel = p
         applyMode(to: p)
@@ -426,7 +515,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rebuildMenu()
     }
 
+    private var appearanceObs: NSKeyValueObservation?
+    private var popoverMonitors: [ObjectIdentifier: [Any]] = [:]
+
     private static let glassID = NSUserInterfaceItemIdentifier("DailyPlanGlass")
+    private static let tintID = NSUserInterfaceItemIdentifier("DailyPlanGlassTint")
 
     /// 玻璃：macOS 26 起用系统的“清透玻璃”（和桌面小组件一样），更早的系统退回深色毛玻璃
     private static func makeGlass() -> NSView {
@@ -438,6 +531,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // effectIsInteractive 是 macOS 27 才有的属性，旧版 Xcode 的 SDK 里没有；用运行时判断的写法，新旧 Xcode 都能编译
             let setter = NSSelectorFromString("setEffectIsInteractive:")
             if g.responds(to: setter) { g.setValue(false, forKey: "effectIsInteractive") }
+            // 系统玻璃背后太糊（和桌面小组件不一样）：能自己定模糊程度时，玻璃只留亮边，模糊交给 WindowBlur
+            if WindowBlur.available, g.responds(to: NSSelectorFromString("set_variant:")) { g.setValue(15, forKey: "_variant") }
             return g
         }
         let v = NSVisualEffectView()
@@ -474,22 +569,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         p.isMovableByWindowBackground = true
         // 有窗框时系统自己能调大小，细条藏起来
-        for v in p.contentView?.subviews ?? [] where v is ResizeHandle { v.isHidden = !frameless }
+        // 缩小时也藏起来：藏 / 显示会让系统重新算“哪里按住能挪窗口”。
+        // 不然缩小时边上被算成“能挪窗口”，放大后系统还按旧的算，按在边上就去挪窗口了，调不了大小
+        let collapsedNow = p.collapseState?.collapsed == true
+        for v in p.contentView?.subviews ?? [] where v is ResizeHandle { v.isHidden = !frameless || collapsedNow }
         p.hasShadow = true
         // 小组件样式：只有点到输入框才接收键盘；点按钮、打勾、拖动都不会变成当前窗口，玻璃保持小组件的样子
         p.becomesKeyOnlyIfNeeded = on
         if on, p.isKeyWindow { p.resignKey() }
         p.isOpaque = !frameless
         p.backgroundColor = frameless ? .clear : .windowBackgroundColor
-        p.appearance = on ? NSAppearance(named: .darkAqua) : nil     // 白字，跟系统小组件一样
+        p.appearance = on ? NSAppearance(named: .darkAqua) : nil     // 白字，跟系统小组件一样（白天晚上都是白字）
         PanelState.setTrafficLights(p, hidden: on || p.collapseState?.collapsed == true)
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
             glass.isHidden = !on
-            // 玻璃底下加一层深色：清透玻璃本身没有底色，背后一亮白字就看不清
-            let alpha: CGFloat = [0, 0.28, 0.5][max(0, min(2, WindowSettings.shared.glassLevel))]
-            let tint = NSColor(white: 0.08, alpha: alpha)
+            // 跟系统小组件一样：白天（系统浅色）是清透玻璃，晚上（系统深色）加一层深色变暗透。
+            // 窗口自己固定用深色外观（白字），所以这里看的是系统的浅色 / 深色，不是窗口的
+            let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let level = max(0, min(2, WindowSettings.shared.glassLevel))
+            // 不用时“退后”（见 RecedeEffect）：跟 Mac 桌面小组件一样，背景只剩模糊，不加底色
+            let receded = p.collapseState?.receded == true
+            let tint = NSColor(white: 0.08, alpha: receded ? 0 : (dark ? [0.35, 0.5, 0.65][level] : [0, 0.18, 0.35][level]))
             let radius: CGFloat = circle ? PanelState.circleSize / 2 : 22
-            if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
+            p.shapeRadius = frameless ? radius : 0
+            let ownBlur: Bool = {
+                guard #available(macOS 26.0, *), let g = glass as? NSGlassEffectView, WindowBlur.available,
+                      g.responds(to: NSSelectorFromString("_variant")) else { return false }
+                return (g.value(forKey: "_variant") as? Int) == 15
+            }()
+            let tintView = p.contentView?.subviews.first { $0.identifier == Self.tintID }
+            tintView?.isHidden = !(on && ownBlur)
+            if on && ownBlur {
+                // 亮边用系统玻璃，底色和模糊自己来（模糊轻一点，跟桌面小组件一样能看出后面的东西）
+                if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
+                    g.tintColor = nil
+                    g.cornerRadius = radius
+                }
+                tintView?.layer?.cornerRadius = radius
+                tintView?.layer?.cornerCurve = .continuous
+                tintView?.layer?.backgroundColor = NSColor(white: 0.08, alpha: max(tint.alphaComponent, 0.02)).cgColor
+                WindowBlur.set(p, radius: WindowSettings.glassBlurRadius[max(0, min(2, WindowSettings.shared.glassBlur))])
+            } else if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
                 g.tintColor = tint
                 g.cornerRadius = radius
             } else {
@@ -498,6 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 glass.layer?.cornerRadius = radius
             }
         }
+        if !on { WindowBlur.set(p, radius: 0) }
         p.invalidateShadow()
     }
 
@@ -551,6 +672,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     // 点关闭按钮只是藏起来，菜单栏图标能再叫出来
+    /// 有窗框时（不透明）系统自己调大小：松手后也吸到最近的小组件尺寸（左上角不动）
+    func windowDidEndLiveResize(_ n: Notification) {
+        guard let p = n.object as? PlanPanel, p.collapseState?.collapsed != true else { return }
+        let snapped = WidgetSize.snap(p.frame, keepRight: false, keepTop: true)
+        if snapped != p.frame { p.setFrame(snapped, display: true, animate: true) }
+    }
+
+    /// 用鼠标拖动窗口时：等松手，再吸附对齐旁边的组件（程序自己挪窗口时不吸）
+    private var alignTimer: Timer?
+    func windowDidMove(_ n: Notification) {
+        guard let p = n.object as? PlanPanel, alignTimer == nil,
+              NSEvent.pressedMouseButtons & 1 != 0, p.collapseState?.collapsed != true else { return }
+        alignTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self, weak p] t in
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            t.invalidate(); self?.alignTimer = nil
+            guard let self, let p, p.collapseState?.collapsed != true else { return }
+            let others = WidgetAlign.systemWidgets() + self.allPanels.filter { $0 !== p && $0.isVisible }.map(\.frame)
+            let f = WidgetAlign.snap(p.frame, to: others)
+            if f != p.frame { p.setFrame(f, display: true, animate: true) }
+        }
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender === panel { panel.orderOut(nil); return false }
         if sender === notePanel { closeNoteWindow(); return false }
@@ -618,17 +761,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         glassItem.state = WindowSettings.shared.translucent ? .on : .off
         menu.addItem(glassItem)
 
-        let styleItem = NSMenuItem(title: "缩小样式", action: nil, keyEquivalent: "")
-        let styleMenu = NSMenu()
-        for st in CollapseStyle.allCases {
-            let it = NSMenuItem(title: st.name, action: #selector(menuCollapseStyle(_:)), keyEquivalent: "")
-            it.representedObject = st.rawValue
-            it.state = WindowSettings.shared.collapseStyle == st ? .on : .off
-            it.target = self
-            styleMenu.addItem(it)
+        for (title, forNote) in [("计划的缩小样式", false), ("便签的缩小样式", true)] {
+            let styleItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let styleMenu = NSMenu()
+            let now = forNote ? WindowSettings.shared.noteCollapseStyle : WindowSettings.shared.collapseStyle
+            for st in CollapseStyle.allCases {
+                let it = NSMenuItem(title: st.name, action: #selector(menuCollapseStyle(_:)), keyEquivalent: "")
+                it.representedObject = (forNote ? "note:" : "") + st.rawValue
+                it.state = now == st ? .on : .off
+                it.target = self
+                styleMenu.addItem(it)
+            }
+            styleItem.submenu = styleMenu
+            menu.addItem(styleItem)
         }
-        styleItem.submenu = styleMenu
-        menu.addItem(styleItem)
 
         let desk = NSMenuItem(title: "桌面模式（贴在桌面上）", action: #selector(menuDesktop), keyEquivalent: "")
         desk.state = WindowSettings.shared.desktopMode ? .on : .off
@@ -664,7 +810,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuDock() { WindowSettings.shared.showInDock.toggle() }
     @objc private func menuGlass() { WindowSettings.shared.translucent.toggle() }
     @objc private func menuCollapseStyle(_ sender: NSMenuItem) {
-        if let raw = sender.representedObject as? String, let st = CollapseStyle(rawValue: raw) {
+        guard let raw = sender.representedObject as? String else { return }
+        if raw.hasPrefix("note:") {
+            if let st = CollapseStyle(rawValue: String(raw.dropFirst(5))) { WindowSettings.shared.noteCollapseStyle = st }
+        } else if let st = CollapseStyle(rawValue: raw) {
             WindowSettings.shared.collapseStyle = st
         }
     }
@@ -711,6 +860,9 @@ final class ResizeHandle: NSView {
     /// 四边四角各放一条，跟着窗口大小走
     static func install(in container: NSView) {
         let b = container.bounds, t = thickness, c = corner
+        let restorer = ArrowRestorer(frame: b)
+        restorer.autoresizingMask = [.width, .height]
+        container.addSubview(restorer)
         func add(_ ex: Int, _ ey: Int, _ f: NSRect, _ mask: NSView.AutoresizingMask) {
             let h = ResizeHandle(ex: ex, ey: ey)
             h.frame = f; h.autoresizingMask = mask
@@ -784,7 +936,14 @@ final class ResizeHandle: NSView {
     override func cursorUpdate(with e: NSEvent) { updateCursor(e) }
     override func mouseEntered(with e: NSEvent) { updateCursor(e) }
     override func mouseMoved(with e: NSEvent) { updateCursor(e) }
-    override func mouseExited(with e: NSEvent) { if showing { NSCursor.arrow.set(); showing = false } }
+    override func mouseExited(with e: NSEvent) { NSCursor.arrow.set(); showing = false }
+
+    /// 窗口里这个点是不是落在这个细条要调大小的地方
+    func wants(windowPoint: NSPoint) -> Bool {
+        guard active, !isHidden else { return false }
+        let p = convert(windowPoint, from: nil)
+        return bounds.contains(p) && inZone(p)
+    }
 
     /// 鼠标在屏幕上的位置（测试时换成假的）
     static var mouseLocation: () -> NSPoint = { NSEvent.mouseLocation }
@@ -811,6 +970,9 @@ final class ResizeHandle: NSView {
             if f != w.frame { w.setFrame(f, display: true) }
             if ev.type == .leftMouseUp { break }
         }
+        // 松手后吸到最近的小组件尺寸；拖的那条边动，对边不动
+        let snapped = WidgetSize.snap(w.frame, keepRight: ex < 0, keepTop: ey <= 0)
+        if snapped != w.frame { w.setFrame(snapped, display: true, animate: true) }
     }
 }
 
@@ -847,4 +1009,121 @@ enum FullScreenSpace {
         }
         return displays.contains(where: isFull)
     }
+}
+
+
+/// 鼠标从边上（双箭头）移进内容时变回普通箭头。
+/// 窗口不是当前窗口时，系统和里面的内容都不管鼠标样子，双箭头会一直留着，所以这里自己改回来。
+/// 不接收点击（hitTest 返回 nil），只跟踪鼠标移动
+final class ArrowRestorer: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+    private func restore(_ e: NSEvent) {
+        guard let w = window, !w.isKeyWindow else { return }      // 当前窗口：系统自己会管（输入框里是 I 形光标）
+        let handles = superview?.subviews.compactMap { $0 as? ResizeHandle } ?? []
+        if !handles.contains(where: { $0.wants(windowPoint: e.locationInWindow) }) { NSCursor.arrow.set() }
+    }
+    override func mouseMoved(with e: NSEvent) { restore(e) }
+    override func mouseEntered(with e: NSEvent) { restore(e) }
+}
+
+
+/// 窗口背后的模糊程度（系统私有接口；没有这个接口的系统就用系统玻璃原来的模糊）
+enum WindowBlur {
+    private typealias MainConnection = @convention(c) () -> Int32
+    private typealias SetRadius = @convention(c) (Int32, Int32, Int32) -> Int32
+    private static let fns: (MainConnection, SetRadius)? = {
+        let h = dlopen(nil, RTLD_NOW)
+        guard let a = dlsym(h, "CGSMainConnectionID"), let b = dlsym(h, "CGSSetWindowBackgroundBlurRadius") else { return nil }
+        return (unsafeBitCast(a, to: MainConnection.self), unsafeBitCast(b, to: SetRadius.self))
+    }()
+    static var available: Bool { fns != nil }
+    static func set(_ w: NSWindow, radius: Int32) {
+        guard let (cid, setR) = fns, w.windowNumber > 0 else { return }
+        _ = setR(cid(), Int32(w.windowNumber), radius)
+    }
+}
+
+
+/// Mac 桌面小组件的尺寸（pt，按桌面上系统小组件量出来的：每格 180，小组件之间空 16）。
+/// 调大小松手后，离哪个尺寸近（宽、高各自差不到 24 点）就吸过去，离得远就停在松手的地方
+enum WidgetSize {
+    static let gap: CGFloat = 16
+    static let cell: CGFloat = 180
+    private static func span(_ n: CGFloat) -> CGFloat { n * cell - gap }
+    static let small = NSSize(width: span(1), height: span(1))          // 164×164
+    static let medium = NSSize(width: span(2), height: span(1))         // 344×164
+    static let large = NSSize(width: span(2), height: span(2))          // 344×344
+    static let extraLarge = NSSize(width: span(4), height: span(2))     // 704×344
+    static let widths: [CGFloat] = [span(1), span(2), span(4)]
+    static let heights: [CGFloat] = [span(1), span(2)]
+    static let reach: CGFloat = 24
+
+    private static func pull(_ v: CGFloat, _ to: [CGFloat]) -> CGFloat {
+        guard let t = to.min(by: { abs($0 - v) < abs($1 - v) }), abs(t - v) <= reach else { return v }
+        return t
+    }
+
+    /// keepRight / keepTop：哪条边不动
+    static func snap(_ f: NSRect, keepRight: Bool, keepTop: Bool) -> NSRect {
+        let s = NSSize(width: pull(f.width, widths), height: pull(f.height, heights))
+        var r = f
+        r.size = s
+        r.origin.x = keepRight ? f.maxX - s.width : f.minX
+        r.origin.y = keepTop ? f.maxY - s.height : f.minY
+        return r.integral
+    }
+}
+
+
+/// 拖动窗口松手后，像 Mac 桌面小组件一样吸附对齐旁边的组件：
+/// 边和边对齐，或者挨着放、中间空 16 点。旁边的组件 = 桌面上的系统小组件 + 每日计划自己的其他窗口
+enum WidgetAlign {
+    static let reach: CGFloat = 20
+
+    /// 桌面上系统小组件看得见的那块（屏幕坐标，左下为原点）
+    static func systemWidgets() -> [NSRect] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+              let screenH = NSScreen.screens.first?.frame.height else { return [] }
+        var out: [NSRect] = []
+        for w in list {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+                  NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.notificationcenterui",
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                  let x = b["X"], let y = b["Y"], let wd = b["Width"], let ht = b["Height"],
+                  wd < 1000, ht < 1000, wd >= 100, ht >= 100 else { continue }
+            // 系统小组件的窗口四周各留 8 点透明边，里面才是看得见的小组件
+            out.append(NSRect(x: x, y: screenH - y - ht, width: wd, height: ht).insetBy(dx: 8, dy: 8))
+        }
+        return out
+    }
+
+    /// 算出吸附后的位置（只挪位置，不改大小）
+    static func snap(_ f: NSRect, to others: [NSRect]) -> NSRect {
+        let g = WidgetSize.gap
+        var bestX: CGFloat?, bestY: CGFloat?
+        func consider(_ d: CGFloat, _ best: inout CGFloat?) {
+            if abs(d) <= reach, best == nil || abs(d) < abs(best!) { best = d }
+        }
+        for t in others {
+            // 上下离得不远（有重叠或挨着）才对齐左右；左右同理
+            let nearV = f.maxY + reach + g >= t.minY && f.minY - reach - g <= t.maxY
+            let nearH = f.maxX + reach + g >= t.minX && f.minX - reach - g <= t.maxX
+            if nearV {
+                for d in [t.minX - f.minX, t.maxX - f.maxX, t.maxX + g - f.minX, t.minX - g - f.maxX] { consider(d, &bestX) }
+            }
+            if nearH {
+                for d in [t.minY - f.minY, t.maxY - f.maxY, t.maxY + g - f.minY, t.minY - g - f.maxY] { consider(d, &bestY) }
+            }
+        }
+        return f.offsetBy(dx: bestX ?? 0, dy: bestY ?? 0)
+    }
+}
+
+extension NSSize: @retroactive Hashable {
+    public func hash(into h: inout Hasher) { h.combine(width); h.combine(height) }
 }

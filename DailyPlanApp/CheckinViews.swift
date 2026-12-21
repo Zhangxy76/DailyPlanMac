@@ -35,11 +35,11 @@ struct CheckinCalendar: View {
                 Text("打卡日历").font(.subheadline.bold())
                 Spacer()
                 Text("连续 \(store.streak(plan)) 天 · 累计 \(store.totalCheckins(plan)) 天 · \(String(format: "%g", store.totalHours(plan))) 小时")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             LazyVGrid(columns: cols, spacing: 4) {
                 ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) {
-                    Text($0).font(.caption2).foregroundStyle(.secondary)
+                    Text($0).font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(0..<leadingBlanks, id: \.self) { _ in Color.clear.frame(height: 26) }
                 ForEach(plan.days) { d in
@@ -54,7 +54,7 @@ struct CheckinCalendar: View {
                 legend(AnyView(Circle().strokeBorder(Color.secondary, lineWidth: 1.5)), "缺卡")
                 legend(AnyView(Circle().fill(Color.secondary.opacity(0.2))), "还没到")
             }
-            .font(.caption2)
+            .font(.subheadline)
             .foregroundStyle(.secondary)
         }
         .padding(10)
@@ -70,7 +70,7 @@ struct CheckinCalendar: View {
 
     @ViewBuilder private func cell(_ d: PlanDay) -> some View {
         let m = store.mark(plan, d)
-        let num = Text("\(d.day)").font(.caption2.monospacedDigit())
+        let num = Text("\(d.day)").font(.subheadline.monospacedDigit())
         ZStack {
             switch m {
             case .checked:
@@ -152,7 +152,7 @@ struct DueList: View {
                     }
                 }
             }
-            .font(.caption)
+            .font(.subheadline)
             .buttonStyle(.borderless)
             .padding(8)
             .background(Color.blue.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
@@ -172,7 +172,7 @@ struct WrongBookView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("错题本（\(list.count) 道）").font(.headline)
                 Text("点“难 / 错了”的题进这里，3 天后出现在今天页底部重做；做出来了就移出，没做出来再排 3 天后。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
                 if list.isEmpty {
                     Text("还没有错题").foregroundStyle(.tertiary).padding(.top, 20)
                         .frame(maxWidth: .infinity)
@@ -181,7 +181,7 @@ struct WrongBookView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(e.item.title).font(.callout.bold())
                         Text("Day \(e.item.day) · 第一次做 \(DateUtil.short(e.item.firstDate)) · 下次重做 \(DateUtil.short(e.item.nextReview))\(e.item.nextReview == store.today ? "（今天）" : e.item.nextReview < store.today ? "（已到期）" : "")")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(.secondary)
                         HStack {
                             CopyList(label: "搜索词", terms: [searchTerm(e.item.title)])
                         }
@@ -193,7 +193,7 @@ struct WrongBookView: View {
                             Spacer()
                             Button("移出", role: .destructive) { store.removeWrong(plan, e.key) }
                         }
-                        .font(.caption)
+                        .font(.subheadline)
                         .buttonStyle(.borderless)
                     }
                     .padding(10)

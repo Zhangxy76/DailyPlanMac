@@ -43,7 +43,7 @@ struct DailyNoteView: View {
                 .padding(6)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
         }
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear { notes.prune(today: plans.today) }
         .onChange(of: plans.today) { _, t in notes.prune(today: t) }      // 过了零点换成新的一张
@@ -117,7 +117,7 @@ struct CarryOverCard: View {
         VStack(alignment: .leading, spacing: 6) {
             let when = from == DateUtil.adding(days: -1, to: today) ? "昨天" : DateUtil.display(from)
             Text("\(when)还有 \(items.count) 条没完成，要继续吗？").font(.callout)
-            Text("继续：勾选的带到今天；不管了：不带。之后\(when)的便签就删掉").font(.caption2).foregroundStyle(.secondary)
+            Text("继续：勾选的带到今天；不管了：不带。之后\(when)的便签就删掉").font(.subheadline).foregroundStyle(.secondary)
             ForEach(items.indices, id: \.self) { i in
                 Button {
                     if picked.contains(i) { picked.remove(i) } else { picked.insert(i) }
@@ -131,7 +131,7 @@ struct CarryOverCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .font(.caption)
+                .font(.subheadline)
             }
             HStack {
                 Button("继续") {
@@ -173,7 +173,7 @@ struct FormatBar: View {
                 Image(systemName: icon)
                 Text(name)
             }
-            .font(.caption)
+            .font(.subheadline)
             .padding(.horizontal, 6)
             .frame(height: 22)
             .background(on ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))

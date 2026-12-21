@@ -42,7 +42,7 @@ struct BookNoteCard: View {
         VStack(alignment: .leading, spacing: 6) {
             if editing {
                 HStack {
-                    Label("书的备注", systemImage: "note.text").font(.caption.bold())
+                    Label("书的备注", systemImage: "note.text").font(.subheadline.bold())
                     Spacer()
                     Button("取消") { editing = false }
                     Button("完成") {
@@ -60,11 +60,11 @@ struct BookNoteCard: View {
                     .padding(4)
                     .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 Text("写学习网站、资料、注意事项都行；网址会自动变成能点的链接")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             } else if note.isEmpty {
                 Button { startEditing() } label: {
                     Label("添加书的备注（学习网站、资料…）", systemImage: "note.text.badge.plus")
-                        .font(.caption)
+                        .font(.subheadline)
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
@@ -72,11 +72,11 @@ struct BookNoteCard: View {
                 HStack(spacing: 6) {
                     Button { setCollapsed(!collapsed) } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.caption2)
-                            Label("书的备注", systemImage: "note.text").font(.caption.bold())
+                            Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.subheadline)
+                            Label("书的备注", systemImage: "note.text").font(.subheadline.bold())
                             if collapsed {
                                 Text(note.components(separatedBy: .newlines).first ?? "")
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
                         .contentShape(Rectangle())
@@ -84,7 +84,7 @@ struct BookNoteCard: View {
                     .buttonStyle(.plain)
                     .help(collapsed ? "展开" : "收起")
                     Spacer()
-                    Button("编辑") { startEditing() }.buttonStyle(.borderless).font(.caption)
+                    Button("编辑") { startEditing() }.buttonStyle(.borderless).font(.subheadline)
                 }
                 if !collapsed {
                     LinkedText(text: note).font(.callout)

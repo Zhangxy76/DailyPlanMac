@@ -57,11 +57,11 @@ struct ContentView: View {
                 BookPages(plan: plan, page: $page, standalone: false, home: home)
             }
         }
-        .padding(.top, settings.translucent ? 16 : 4)     // 无边框时没有标题栏，顶部多留点，避开大圆角
+        .padding(.top, settings.translucent ? 16 : 6)     // 无边框时没有标题栏，顶部多留点，避开大圆角
         .background {
             Button("") { NSApp.terminate(nil) }.keyboardShortcut("q").hidden()
         }
-        .frame(minWidth: 300, minHeight: 360)
+        .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)
         .background(WindowBackground())
         .onChange(of: store.plans.map(\.id)) { _, ids in
             // 当前这本书被删了 → 回书架
@@ -97,7 +97,7 @@ struct BookPages: View {
                                     .font(.subheadline.bold())
                                 DayDetail(plan: plan, day: day)
                             }
-                            .padding(12)
+                            .padding(16)
                         }
                     } else {
                         OverviewView(plan: plan, onOpenWrongBook: { page = .wrongBook }) { page = .day($0.id) }
@@ -125,8 +125,8 @@ struct BookWindowView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.top, settings.translucent ? 16 : 4)     // 无边框时没有标题栏，顶部多留点，避开大圆角
-        .frame(minWidth: 300, minHeight: 360)
+        .padding(.top, settings.translucent ? 16 : 6)     // 无边框时没有标题栏，顶部多留点，避开大圆角
+        .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)
         .background(WindowBackground())
     }
 }
@@ -193,6 +193,7 @@ struct BookHeader: View {
                     }
                     Divider()
                     Button("编辑这本书…") { PlanActions.openEditor(plan) }
+                    Button(plan.alias.isEmpty ? "设置简称…" : "修改简称…") { PlanActions.askAlias(plan) }
                     Button("导出打勾记录（Markdown）…") { PlanActions.export(plan) }
                     Toggle("保底 1.5 小时版（打卡按 1.5 小时计）", isOn: Binding(
                         get: { store.book(plan).hoursPerDay < 2 },
@@ -210,12 +211,11 @@ struct BookHeader: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                CollapseButton()
-                PinButton()
+                WindowDots().padding(.leading, 4)
             }
             .buttonStyle(.borderless)
 
-            Text(plan.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(plan.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             Text(title(state)).font(.headline)
 
             ProgressView(value: Double(done), total: Double(max(plan.days.count, 1)))
@@ -234,9 +234,9 @@ struct BookHeader: View {
                     }
                 }
             }
-            .font(.caption)
+            .font(.subheadline)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
 
@@ -275,24 +275,24 @@ struct TodayView: View {
                     HStack(alignment: .firstTextBaseline) {
                         RestNote(plan: plan, next: next)
                         Spacer()
-                        Button("取消休息") { store.cancelRest(plan.id) }.buttonStyle(.borderless).font(.caption)
+                        Button("取消休息") { store.cancelRest(plan.id) }.buttonStyle(.borderless).font(.subheadline)
                     }
                     .padding(10)
                     .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                    StudyTimerView()
+                    TimerBanner()
                 } else if let day = state.day {
                     DayDetail(plan: plan, day: day)
                     CarriedDays(plan: plan)
-                    StudyTimerView()
+                    TimerBanner()
                     DueList(plan: plan, day: day)
                     if case .active = state, let t = store.dayAfter(day, in: plan) {
                         Divider()
                         Text("明天 Day \(t.day)：\(t.learnTopic)")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
             }
-            .padding(12)
+            .padding(16)
         }
     }
 }
@@ -332,10 +332,10 @@ struct PausedCard: View {
             }
             if let on = store.book(plan).pausedOn {
                 Text("\(DateUtil.short(on)) 暂停，停在 Day \(day.day)：\(day.learnTopic)")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
             Text("暂停期间不提醒、不算断签；哪天点“继续学习”，就从那天接着学 Day \(day.day)，后面的往后顺延")
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(.secondary)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -358,10 +358,10 @@ struct MissedPrompt: View {
                     Text(ms.count == 1
                          ? "\(Self.when(first.date, store.today)) Day \(first.day) 没打卡"
                          : "Day \(first.day)–\(last.day) 这 \(ms.count) 天没打卡")
-                        .font(compact ? .caption : .callout)
+                        .font(compact ? .subheadline : .callout)
                     Spacer()
                     Button { store.dismissMissed(plan.id) } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.borderless).font(.caption).foregroundStyle(.secondary)
+                        .buttonStyle(.borderless).font(.subheadline).foregroundStyle(.secondary)
                         .help("先不管：保持原样，算没打卡（以后还能在总览里补）")
                 }
                 HStack(spacing: 8) {
@@ -372,7 +372,7 @@ struct MissedPrompt: View {
                 }
                 .controlSize(.small)
                 Text("没打卡的那天连续打卡会中断；顺延和加到今天都不会丢已经打的勾")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -410,10 +410,10 @@ struct CarriedDayRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text("补 Day \(day.day)").font(.caption.bold())
-                Text("· \(DateUtil.short(day.date)) 的").font(.caption).foregroundStyle(.secondary)
+                Text("补 Day \(day.day)").font(.subheadline.bold())
+                Text("· \(DateUtil.short(day.date)) 的").font(.subheadline).foregroundStyle(.secondary)
                 if store.isComplete(plan, day) {
-                    Label("已补", systemImage: "checkmark").font(.caption).foregroundStyle(.green)
+                    Label("已补", systemImage: "checkmark").font(.subheadline).foregroundStyle(.green)
                 }
             }
             CheckRow(checked: store.binding(plan, day.date, \.learn),
@@ -464,13 +464,13 @@ struct DayDetail: View {
                                 Label("在错题本", systemImage: "xmark.circle.fill")
                                     .labelStyle(.titleAndIcon)
                             }
-                            .font(.caption2)
+                            .font(.subheadline)
                             .foregroundStyle(.orange)
                             .buttonStyle(.borderless)
                             .help("点一下移出错题本（误点了就点这里撤回）。不移出的话，3 天后会出现在今天页底部让你重做")
                         } else {
                             Button("难 / 错了") { store.addWrong(plan, day) }
-                                .font(.caption2)
+                                .font(.subheadline)
                                 .buttonStyle(.borderless)
                                 .help("这道题进错题本，3 天后再重做")
                         }
@@ -481,7 +481,7 @@ struct DayDetail: View {
             TaskSection(plan: plan, date: day.date)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("今天最重要的一件事").font(.caption).foregroundStyle(.secondary)
+                Text("今天最重要的一件事").font(.subheadline).foregroundStyle(.secondary)
                 TextField("早上写一句…", text: store.binding(plan, day.date, \.mostImportant), axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...3)
@@ -535,7 +535,7 @@ struct NoteCard: View {
         let n = day.notes
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Day \(day.day) · \(DateUtil.display(day.date))").font(.caption).foregroundStyle(.secondary)
+                Text("Day \(day.day) · \(DateUtil.display(day.date))").font(.subheadline).foregroundStyle(.secondary)
                 Text("学什么：\(day.learnTopic)").font(.headline)
                 if !n.learnDetail.isEmpty && n.learnDetail != day.learnTopic {
                     Text(n.learnDetail).font(.callout)
@@ -552,7 +552,7 @@ struct NoteCard: View {
                         if !n.searchPython.isEmpty { CopyList(label: "直接搜什么", terms: n.searchPython) }
                         if !n.searchLogic.isEmpty { CopyList(label: n.logicTitle, terms: n.searchLogic) }
                         if !n.passCriteria.isEmpty {
-                            Text("过关标准").font(.caption).foregroundStyle(.secondary)
+                            Text("过关标准").font(.subheadline).foregroundStyle(.secondary)
                             Text(n.passCriteria).font(.callout)
                         }
                         if !n.extra.isEmpty { Text(n.extra).font(.callout).foregroundStyle(.secondary) }
@@ -561,7 +561,7 @@ struct NoteCard: View {
                 }
                 if !day.needsReview.isEmpty {
                     Section2("待确认") {
-                        ForEach(day.needsReview, id: \.self) { Text("· \($0)").font(.caption).foregroundStyle(.orange) }
+                        ForEach(day.needsReview, id: \.self) { Text("· \($0)").font(.subheadline).foregroundStyle(.orange) }
                     }
                 }
                 Section2("我的备注") {
@@ -591,7 +591,7 @@ struct LeetCard: View {
             Text("力扣：\(l.title)").font(.headline)
             if !l.difficulty.isEmpty || !l.topic.isEmpty {
                 Text([l.difficulty, l.topic.isEmpty ? "" : "对应：\(l.topic)"].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             if !l.note.isEmpty { Section2("怎么做") { Body2(l.note) } }
             CopyList(label: "搜索词", terms: [l.searchTerm])
@@ -634,7 +634,7 @@ struct CopyList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
             ForEach(terms.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }, id: \.self) { t in
                 HStack(spacing: 6) {
                     Text(t).font(.callout.monospaced())
@@ -687,11 +687,11 @@ struct OverviewView: View {
                         ForEach(plan.days) { d in
                             Button { onOpen(d) } label: {
                                 HStack(spacing: 8) {
-                                    Text("Day \(d.day)").font(.caption.monospacedDigit()).frame(width: 46, alignment: .leading)
-                                    Text(DateUtil.short(d.date)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    Text("Day \(d.day)").font(.subheadline.monospacedDigit()).frame(width: 46, alignment: .leading)
+                                    Text(DateUtil.short(d.date)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                                     Text(d.learnTopic).lineLimit(1)
                                     if !d.needsReview.isEmpty {
-                                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).font(.caption)
+                                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).font(.subheadline)
                                     }
                                     Spacer(minLength: 4)
                                     Text(store.isComplete(plan, d) ? "✓" : "○")
@@ -707,7 +707,7 @@ struct OverviewView: View {
                         }
                     }
                 }
-                .padding(12)
+                .padding(16)
         }
     }
 }
@@ -740,6 +740,23 @@ enum PlanActions {
     }
 
     /// 今日休息：今天完成不到 2/5 的直接顺延；已完成 2/5 及以上的先问一句
+    /// 设置简称 / 修改简称：“今天要做”里每行前面显示简称，空着就显示“学什么”
+    static func askAlias(_ plan: Plan) {
+        let a = NSAlert()
+        a.messageText = "《\(plan.name)》的简称"
+        a.informativeText = "“今天要做”里每行前面显示简称，比如“Py：爬虫入门”。空着就显示“学什么”。"
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        f.stringValue = plan.alias
+        f.placeholderString = "比如 Py、雅思写作"
+        a.accessoryView = f
+        a.addButton(withTitle: "好")
+        a.addButton(withTitle: "取消")
+        a.window.initialFirstResponder = f
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        PlanStore.shared.setAlias(plan.id, f.stringValue)
+    }
+
     static func rest(_ plans: [Plan]) {
         let store = PlanStore.shared
         let candidates = plans.filter { store.canRest($0) }

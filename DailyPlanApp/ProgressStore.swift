@@ -149,6 +149,12 @@ final class PlanStore: ObservableObject {
         savePlans()
     }
 
+    func setAlias(_ id: UUID, _ alias: String) {
+        guard let i = plans.firstIndex(where: { $0.id == id }) else { return }
+        plans[i].alias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        savePlans()
+    }
+
     func setArchived(_ id: UUID, _ archived: Bool) {
         guard let i = plans.firstIndex(where: { $0.id == id }) else { return }
         plans[i].archived = archived

@@ -1,74 +1,145 @@
 import SwiftUI
 
-/// 书架（第一页）：今天要做；书都收在“我的计划书”右边的书图标里（计划书管理）
+/// 第一页（刚打开）：只有 📚（计划书管理）、▶（今天要做）、右上角三个点，下面是在学的书和简介
 struct ShelfView: View {
     @EnvironmentObject var store: PlanStore
-    @EnvironmentObject var settings: WindowSettings
     let onOpen: (Plan) -> Void
     var onOpenToday: () -> Void = {}
     var onOpenLibrary: () -> Void = {}
 
     var body: some View {
+        let books = store.plans.filter { !$0.archived }
         VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("我的计划书").font(.title3.bold())
-                        Button(action: onOpenLibrary) {
-                            Image(systemName: "books.vertical.fill")
-                                .font(.title3)
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("计划书管理：所有的书、新书、已归档")
-                    }
-                    Text("今天要学的都在这里").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 14) {
+                Button(action: onOpenLibrary) {
+                    Image(systemName: "books.vertical.fill").font(.title3).foregroundStyle(Color.accentColor)
                 }
+                .help("计划书管理：所有的书、新书、简称、已归档")
+                Button(action: onOpenToday) {
+                    Image(systemName: "play.fill").font(.title3)
+                }
+                .help("今天要做")
                 Spacer()
-                Menu { AppMenuItems() } label: { Image(systemName: "gearshape") }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("开机启动、桌面模式、退出")
-                CollapseButton()
-                PinButton().buttonStyle(.borderless)
+                WindowDots()
             }
-            .padding(.horizontal, 12)
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 16)
             .padding(.bottom, 8)
-            Divider()
 
             ScrollView {
-                VStack(spacing: 10) {
-                    StudyTimerView()
-                    let hasToday = !TodaySummaryView.items(store).isEmpty
-                    if settings.showTodaySummary && hasToday {
-                        TodaySummaryView(onOpen: onOpen, onOpenToday: onOpenToday)
-                    } else {
-                        // 今天没有要学的（或关了“今天要做”）：告诉用户书在哪
+                VStack(alignment: .leading, spacing: 2) {
+                    TimerBanner()
+                    if books.isEmpty {
                         Button(action: onOpenLibrary) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "books.vertical").font(.title3).foregroundStyle(Color.accentColor)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(store.plans.isEmpty ? "还没有计划书" : (hasToday ? "打开计划书" : "今天没有在学的书"))
-                                        .font(.headline)
-                                    Text(store.plans.isEmpty ? "点这里，加一本新书" : "点这里选一本书，或加一本新书")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity)
-                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-                            .contentShape(Rectangle())
+                            Text("还没有计划书，点 📚 加一本").font(.callout).foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .padding(.top, 20)
                     }
-                    PausedBooksRow(onOpen: onOpen)
+                    ForEach(books) { p in BookBrief(plan: p) { onOpen(p) } }
                 }
-                .padding(12)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
             }
         }
+    }
+}
+
+/// 第一页的一本书：颜色圆点、书名、简介（Day 几 / 共几天 · 百分比，或者暂停、休息）
+struct BookBrief: View {
+    @EnvironmentObject var store: PlanStore
+    let plan: Plan
+    let onOpen: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                Circle().fill(store.tint(plan)).frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(plan.name).font(.callout).lineLimit(1)
+                    Text(brief).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 6).padding(.horizontal, 6)
+            .background(Color.primary.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("在新窗口打开") { AppDelegate.shared.openBookWindow(plan.id) }
+            Button(plan.alias.isEmpty ? "设置简称…" : "修改简称…") { PlanActions.askAlias(plan) }
+        }
+    }
+
+    private var brief: String {
+        let n = plan.days.count
+        let pct = n == 0 ? 0 : store.completedCount(plan) * 100 / n
+        switch store.state(for: plan) {
+        case .active(let d): return "Day \(d.day) / \(n) · \(pct)%"
+        case .rest(let d): return "今天休息 · 明天 Day \(d.day) / \(n)"
+        case .paused(let d): return "已暂停 · 停在 Day \(d.day) / \(n)"
+        case .notStarted(let d): return "\(DateUtil.short(d.date)) 开始 · 共 \(n) 天"
+        case .finished: return "已完成 · \(pct)%"
+        case .empty: return "还没有内容"
+        }
+    }
+}
+
+/// 右上角三个小圆点，像系统窗口的红黄绿：设置、休息、缩小。鼠标放上去显示里面的小图标
+struct WindowDots: View {
+    @EnvironmentObject var store: PlanStore
+    @Environment(\.panelState) private var panelState
+    @State private var hovering = false
+
+    var body: some View {
+        let items = TodaySummaryView.items(store)
+        let restable = items.filter { store.canRest($0.plan) }
+        let resting = items.filter(\.resting)
+        HStack(spacing: 8) {
+            Menu { AppMenuItems() } label: { dot(Color(white: 0.55), "gearshape.fill") }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .help("设置：钉住、计时、缩小样式、开机启动、退出")
+            Button {
+                if !resting.isEmpty { resting.forEach { store.cancelRest($0.plan.id) } }
+                else { PlanActions.rest(restable.map(\.plan)) }
+            } label: {
+                dot(.orange, resting.isEmpty ? "cup.and.saucer.fill" : "arrow.uturn.backward")
+                    .opacity(resting.isEmpty && restable.isEmpty ? 0.35 : 1)
+            }
+            .buttonStyle(.plain)
+            .disabled(resting.isEmpty && restable.isEmpty)
+            .help(!resting.isEmpty ? "取消休息：恢复原计划"
+                  : restable.isEmpty ? "今天没有能休息的书" : "今日休息：所有在学的书今天休息，计划往后挪一天，不算断签")
+            if let panelState {
+                Button { panelState.collapse() } label: { dot(.green, "arrow.down.right.and.arrow.up.left") }
+                    .buttonStyle(.plain)
+                    .help(panelState.wantedStyle == .circle ? "缩小成小圆" : "缩小成一条")
+            }
+        }
+        .onHover { hovering = $0 }
+    }
+
+    private func dot(_ c: Color, _ icon: String) -> some View {
+        ZStack {
+            Circle().fill(c)
+            Circle().strokeBorder(Color.black.opacity(0.15), lineWidth: 0.5)
+            if hovering {
+                Image(systemName: icon).font(.system(size: 7, weight: .bold)).foregroundStyle(Color.black.opacity(0.6))
+            }
+        }
+        .frame(width: 13, height: 13)
+        .contentShape(Circle())
+    }
+}
+
+/// 计时中才显示（从设置里的“计时”开始）
+struct TimerBanner: View {
+    @ObservedObject var timer = StudyTimer.shared
+    var body: some View {
+        if timer.active || timer.finished { StudyTimerView().padding(.bottom, 8) }
     }
 }
 
@@ -89,14 +160,9 @@ struct LibraryView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Button(action: onBack) { Label("书架", systemImage: "chevron.left") }
+                    Button(action: onBack) { Image(systemName: "chevron.left") }.help("回去")
                     Spacer()
-                    Menu { AppMenuItems() } label: { Image(systemName: "gearshape") }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    CollapseButton()
-                    PinButton()
+                    WindowDots()
                 }
                 .buttonStyle(.borderless)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -113,9 +179,9 @@ struct LibraryView: View {
                     }
                 }
                 Text(selecting ? "点书勾选，再用下面的按钮一起改" : "点一本书进去学；右键可以编辑、暂停、归档、删除")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             .padding(.bottom, 8)
             Divider()
 
@@ -127,7 +193,7 @@ struct LibraryView: View {
                                 Image(systemName: "plus").font(.title3)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("新书").font(.headline)
-                                    Text("导入计划文字，生成一本新书").font(.caption).foregroundStyle(.secondary)
+                                    Text("导入计划文字，生成一本新书").font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                             }
@@ -150,11 +216,11 @@ struct LibraryView: View {
                             }
                             .padding(.top, 6)
                         } label: {
-                            Text("已归档 \(archived.count) 本").font(.caption).foregroundStyle(.secondary)
+                            Text("已归档 \(archived.count) 本").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
-                .padding(12)
+                .padding(16)
             }
 
             if selecting {
@@ -198,12 +264,12 @@ struct BulkBar: View {
         let none = books.isEmpty
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(none ? "还没选书" : "已选 \(books.count) 本").font(.caption).foregroundStyle(.secondary)
+                Text(none ? "还没选书" : "已选 \(books.count) 本").font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
                 Button(selected.count == all.count ? "全不选" : "全选") {
                     selected = selected.count == all.count ? [] : Set(all)
                 }
-                .buttonStyle(.borderless).font(.caption)
+                .buttonStyle(.borderless).font(.subheadline)
             }
             HStack(spacing: 8) {
                 Button { for p in books { store.pause(p.id) } } label: { Label("暂停", systemImage: "pause.fill") }
@@ -232,7 +298,7 @@ struct BulkBar: View {
             .controlSize(.small)
             .disabled(none)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 }
@@ -249,28 +315,35 @@ struct BookCard: View {
         let status = store.status(plan)
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Circle().fill(store.tint(plan)).frame(width: 8, height: 8)
                     Text(plan.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                    if !plan.alias.isEmpty {
+                        Text(plan.alias).font(.subheadline).foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                            .help("简称：“今天要做”里每行前面显示它")
+                    }
                     Spacer(minLength: 6)
                     Text(status.rawValue)
-                        .font(.caption2.bold())
+                        .font(.subheadline.bold())
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(color(status).opacity(0.18), in: Capsule())
                         .foregroundStyle(color(status))
                 }
                 Text("\(total) 天 · 已完成 \(done) / \(total) · \(plan.days.first?.date ?? plan.startDate) 开始")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
                 Text("连续打卡 \(store.streak(plan)) 天 · 累计 \(store.totalCheckins(plan)) 天 · 学习 \(String(format: "%g", store.totalHours(plan))) 小时")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(store.streak(plan) > 0 ? Color.orange : .secondary)
                 if let last = store.lastStudied(plan) {
                     Text("上次学到 Day \(last.day)：\(last.learnTopic)")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 HStack(spacing: 8) {
                     ProgressView(value: Double(done), total: Double(max(total, 1)))
                     Text("\(total == 0 ? 0 : done * 100 / total)%")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
             .padding(12)
@@ -284,6 +357,7 @@ struct BookCard: View {
         .contextMenu {
             Button("打开") { onOpen() }
             Button("在新窗口打开") { AppDelegate.shared.openBookWindow(plan.id) }
+            Button(plan.alias.isEmpty ? "设置简称…" : "修改简称…") { PlanActions.askAlias(plan) }
             Button("编辑这本书…") { PlanActions.openEditor(plan) }
             Button("导出打勾记录（Markdown）…") { PlanActions.export(plan) }
             Divider()
@@ -321,14 +395,22 @@ struct AppMenuItems: View {
         Toggle("钉住（一直在最前面）", isOn: $settings.pinned).disabled(settings.desktopMode)
         Toggle("桌面模式（贴在桌面上）", isOn: $settings.desktopMode)
         Toggle("在程序坞显示", isOn: $settings.showInDock)
-        Picker("缩小样式", selection: $settings.collapseStyle) {
+        TimerMenu()
+        Button("今日便签") { AppDelegate.shared.openNoteWindow() }
+        Divider()
+        Picker("计划的缩小样式", selection: $settings.collapseStyle) {
             ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
         }
-        Toggle("书架顶部显示“今天要做”", isOn: $settings.showTodaySummary)
+        Picker("便签的缩小样式", selection: $settings.noteCollapseStyle) {
+            ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+        }
         Toggle("半透明背景（像桌面小组件）", isOn: $settings.translucent)
         if settings.translucent {
             Picker("玻璃底色", selection: $settings.glassLevel) {
                 ForEach(0..<3, id: \.self) { Text(WindowSettings.glassLevelNames[$0]).tag($0) }
+            }
+            Picker("模糊程度", selection: $settings.glassBlur) {
+                ForEach(0..<3, id: \.self) { Text(WindowSettings.glassBlurNames[$0]).tag($0) }
             }
         }
         Toggle("允许 AI / 外部程序操控（MCP）", isOn: $settings.allowAPI)
@@ -361,27 +443,16 @@ struct TodaySummaryView: View {
     var body: some View {
         let items = Self.items(store)
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Button { onOpenToday?() } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("今天要做").font(.headline)
-                        if onOpenToday != nil {
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(DateUtil.display(store.today)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(onOpenToday == nil)
-                .help("只看今天要做的")
+            // 像便签一样：没有标题和横线，每本书左边一条自己颜色的细条；
+            // 书名平时不显示，鼠标放到那本书上才出现在它上方的空隙里
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(items) { item in
-                    BookToday(plan: item.plan, day: item.day, onOpen: { onOpen(item.plan) }, resting: item.resting)
-                    if item.id != items.last?.id { Divider() }
+                    BookToday(plan: item.plan, day: item.day, onOpen: { onOpen(item.plan) }, resting: item.resting, minimal: true)
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+            .padding(.top, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
         }
@@ -407,17 +478,45 @@ struct TodaySummaryView: View {
         var showNoteDot = false        // “今天要做”页：书名右边显示备注圆点
         var resting = false            // 这本书今天休息
         var showRestButton = false     // “今天要做”页：每本书能单独休息 / 取消休息
+        var minimal = false            // 首页：不显示书名，左边色条；鼠标放上来才显示书名
         @State private var showLearn = false
+        @State private var hovering = false
         @State private var showLeet = false
 
         var body: some View {
-            VStack(alignment: .leading, spacing: 6) {
+            if minimal {
+                VStack(alignment: .leading, spacing: 2) {
+                    // 书名的位置一直留着（就是书与书之间的空隙），鼠标放上来才显示，下面的行不会跳
+                    header(small: true)
+                        .frame(height: 16)
+                        .opacity(hovering ? 1 : 0)
+                        .allowsHitTesting(hovering)
+                    rows
+                        .padding(.leading, 10)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1.5).fill(store.tint(plan)).frame(width: 3)
+                        }
+                }
+                .padding(.top, 4)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    header(small: false)
+                    rows
+                }
+            }
+        }
+
+        @ViewBuilder private func header(small: Bool) -> some View {
                 HStack(spacing: 6) {
                     Button(action: onOpen) {
                         HStack(spacing: 4) {
-                            Text(plan.name).font(.subheadline.bold()).lineLimit(1)
-                            Text(resting ? "· 今天休息" : "· Day \(day.day)").font(.caption).foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                            Text(plan.name).font(small ? .subheadline : .subheadline.bold()).lineLimit(1)
+                                .foregroundStyle(small ? Color.secondary : Color.primary)
+                            Text(resting ? "· 今天休息" : "· Day \(day.day)").font(.subheadline).foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
                         }
                         .contentShape(Rectangle())
                     }
@@ -426,21 +525,21 @@ struct TodaySummaryView: View {
                     Spacer()
                     if store.streak(plan) > 0 {
                         Label("\(store.streak(plan))", systemImage: "flame.fill")
-                            .font(.caption).foregroundStyle(.orange)
+                            .font(.subheadline).foregroundStyle(.orange)
                             .help("已连续打卡 \(store.streak(plan)) 天")
                     }
                     if showNoteDot { BookNoteDot(plan: plan) }
                     if showRestButton {
                         if resting {
                             Button("取消休息") { PlanStore.shared.cancelRest(plan.id) }
-                                .font(.caption).buttonStyle(.borderless)
+                                .font(.subheadline).buttonStyle(.borderless)
                                 .help("恢复原计划：明天起的每一天挪回来一天")
                         } else if store.canRest(plan) {
                             let left = store.restLeft(plan)
                             Button { PlanActions.rest([plan]) } label: {
                                 Label(left > 0 ? "休息（剩 \(left) 次）" : "休息（已用完）", systemImage: "cup.and.saucer")
                             }
-                            .font(.caption).buttonStyle(.borderless)
+                            .font(.subheadline).buttonStyle(.borderless)
                             .foregroundStyle(left > 0 ? Color.primary : Color.orange)
                             .help(left > 0 ? "这本书今天休息：今天和后面的计划都往后挪一天，不算断签。一共 \(store.restAllowance(plan)) 次，还剩 \(left) 次"
                                            : "次数已用完：还能休息，但会中断连续打卡")
@@ -452,13 +551,18 @@ struct TodaySummaryView: View {
                     .buttonStyle(.borderless)
                     .help("在新窗口打开这本书")
                 }
+                .font(small ? .subheadline : nil)
+        }
+
+        @ViewBuilder private var rows: some View {
+            VStack(alignment: .leading, spacing: 6) {
                 if resting {
                     RestNote(plan: plan, next: day)
                 } else {
                 MissedPrompt(plan: plan, compact: true)
                 // 点具体事项看详情（和书里一样），点上面的书名才进到书里
                 CheckRow(checked: store.binding(plan, day.date, \.learn),
-                         text: "学什么：\(day.learnTopic)", review: !day.needsReview.isEmpty) { showLearn = true }
+                         text: "\(plan.rowLabel)：\(day.learnTopic)", review: !day.needsReview.isEmpty) { showLearn = true }
                     .popover(isPresented: $showLearn, arrowEdge: .leading) { NoteCard(plan: plan, day: day) }
                 if !day.leetcode.isEmpty {
                     CheckRow(checked: store.binding(plan, day.date, \.leetcode),
@@ -471,6 +575,15 @@ struct TodaySummaryView: View {
                 }
             }
         }
+    }
+}
+
+extension PlanStore {
+    /// 每本书自己的颜色（首页色条、计划书管理里书名前的小圆点）：按书加进来的顺序分，不变
+    func tint(_ plan: Plan) -> Color {
+        let palette: [Color] = [.purple, .teal, .orange, .pink, .blue, .green, .indigo, .brown, .mint, .red]
+        let i = plans.firstIndex { $0.id == plan.id } ?? 0
+        return palette[i % palette.count]
     }
 }
 
@@ -487,9 +600,9 @@ struct RestNote: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(over ? "今天休息（次数已用完，连续打卡会中断）" : "今天休息，连续打卡不会断").font(.callout)
                     .foregroundStyle(over ? Color.orange : .primary)
-                Text("休息次数：已用 \(store.restUsed(plan)) / \(store.restAllowance(plan)) 次").font(.caption2).foregroundStyle(.secondary)
+                Text("休息次数：已用 \(store.restUsed(plan)) / \(store.restAllowance(plan)) 次").font(.subheadline).foregroundStyle(.secondary)
                 Text("明天 \(DateUtil.short(next.date)) 继续 Day \(next.day)：\(next.learnTopic)")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
         }
     }
@@ -504,84 +617,69 @@ struct TodayAllView: View {
 
     var body: some View {
         let items = TodaySummaryView.items(store)
-        let working = items.filter { !$0.resting }
-        let restable = items.filter { store.canRest($0.plan) }
-        // 加到今天的“补”的那几天也算进今天的进度
-        let carried = working.flatMap { i in store.carriedDays(i.plan).map { (i.plan, $0) } }
-        let total = working.reduce(0) { n, i in n + 1 + (i.day.leetcode.isEmpty ? 0 : 1) + store.tasks(i.plan, i.day.date).count }
-            + carried.reduce(0) { n, c in n + 1 + (c.1.leetcode.isEmpty ? 0 : 1) }
-        let done = working.reduce(0) { n, i in
-            let p = store.progress(i.plan, i.day.date)
-            return n + (p.learn ? 1 : 0) + (!i.day.leetcode.isEmpty && p.leetcode ? 1 : 0)
-                + store.tasks(i.plan, i.day.date).filter(\.done).count
-        } + carried.reduce(0) { n, c in
-            let p = store.progress(c.0, c.1.date)
-            return n + (p.learn ? 1 : 0) + (!c.1.leetcode.isEmpty && p.leetcode ? 1 : 0)
-        }
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Button(action: onBack) { Label("书架", systemImage: "chevron.left") }
-                    Spacer()
-                    Menu { AppMenuItems() } label: { Image(systemName: "gearshape") }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    CollapseButton()
-                    PinButton()
-                }
-                .buttonStyle(.borderless)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("今天要做").font(.title3.bold())
-                    DailyNoteButton()          // 小花：今日便签
-                    Spacer()
-                    if !restable.isEmpty {
-                        Button { PlanActions.rest(restable.map(\.plan)) } label: { Label("今日休息", systemImage: "cup.and.saucer") }
-                            .help("所有在学的书今天都休息：今天和后面的计划往后挪一天，不算断签")
-                    } else if items.contains(where: \.resting) {
-                        Button { items.filter(\.resting).forEach { store.cancelRest($0.plan.id) } } label: {
-                            Label("取消休息", systemImage: "arrow.uturn.backward")
-                        }
-                        .help("恢复原计划")
-                    }
-                }
-                .buttonStyle(.borderless)
-                HStack {
-                    Text(DateUtil.display(store.today))
-                    Spacer()
-                    if total > 0 { Text("已完成 \(done) / \(total) 项") }
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                if total > 0 {
-                    ProgressView(value: Double(done), total: Double(total))
-                }
+            HStack(spacing: 8) {
+                Button(action: onBack) { Image(systemName: "chevron.left") }
+                    .buttonStyle(.borderless)
+                    .help("回去")
+                Text(DateUtil.display(store.today)).font(.headline)
+                Spacer()
+                WindowDots()
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-            Divider()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 4)
 
             ScrollView {
-                VStack(spacing: 10) {
-                    StudyTimerView()
+                // 像便签一样：只有今天要做的，每本书左边一条自己颜色的细条；书名鼠标放上去才出现
+                VStack(alignment: .leading, spacing: 0) {
+                    TimerBanner()
                     if items.isEmpty {
-                        VStack(spacing: 8) {
-                            Text("今天没有在学的书").foregroundStyle(.secondary)
-                            Button("回书架", action: onBack)
-                        }
-                        .padding(.top, 30)
+                        Text("今天没有要做的").font(.callout).foregroundStyle(.secondary).padding(.top, 20)
                     }
                     ForEach(items) { item in
                         TodaySummaryView.BookToday(plan: item.plan, day: item.day, onOpen: { onOpen(item.plan) },
-                                                   showNoteDot: true, resting: item.resting, showRestButton: true)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                                                   showNoteDot: true, resting: item.resting, showRestButton: true, minimal: true)
                     }
-                    PausedBooksRow(onOpen: onOpen)
                 }
-                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
             }
         }
+    }
+}
+
+/// 设置菜单里的“计时”：选一个时长就开始；计时中页面上才显示剩余时间
+struct TimerMenu: View {
+    @ObservedObject var timer = StudyTimer.shared
+    var body: some View {
+        Menu(timer.active ? "计时（进行中）" : "计时") {
+            ForEach(StudyTimer.presets + [90], id: \.self) { m in
+                Button("\(m) 分钟") { timer.start(minutes: m) }
+            }
+            Button("自定义…") { TimerMenu.askCustom() }
+            if timer.active {
+                Divider()
+                Button("结束这次计时") { timer.stop() }
+            }
+        }
+    }
+
+    static func askCustom() {
+        let t = StudyTimer.shared
+        let a = NSAlert()
+        a.messageText = "自定义计时"
+        a.informativeText = "多少分钟（1–600）"
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        f.stringValue = "\(t.customMinutes)"
+        a.accessoryView = f
+        a.addButton(withTitle: "开始")
+        a.addButton(withTitle: "取消")
+        a.window.initialFirstResponder = f
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn, let m = Int(f.stringValue.trimmingCharacters(in: .whitespaces)) else { return }
+        t.customMinutes = min(max(m, 1), 600)
+        t.start(minutes: t.customMinutes)
     }
 }
 
@@ -594,19 +692,19 @@ struct PausedBooksRow: View {
         let paused = store.plans.filter { !$0.archived && store.isPaused($0) }
         if !paused.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("暂停中").font(.caption).foregroundStyle(.secondary)
+                Text("暂停中").font(.subheadline).foregroundStyle(.secondary)
                 ForEach(paused) { p in
                     HStack(spacing: 6) {
                         Image(systemName: "pause.circle").foregroundStyle(.secondary)
                         Button { onOpen(p) } label: {
                             (Text(p.name).font(.subheadline)
-                             + Text(store.pausedDay(p).map { " · 停在 Day \($0.day)" } ?? "").font(.caption).foregroundColor(.secondary))
+                             + Text(store.pausedDay(p).map { " · 停在 Day \($0.day)" } ?? "").font(.subheadline).foregroundColor(.secondary))
                                 .lineLimit(1)
                         }
                         .buttonStyle(.plain)
                         Spacer()
                         Button("继续学习") { store.resume(p.id) }
-                            .font(.caption).buttonStyle(.borderless)
+                            .font(.subheadline).buttonStyle(.borderless)
                             .help("停着的那天挪到今天，后面的往后顺延")
                     }
                 }
