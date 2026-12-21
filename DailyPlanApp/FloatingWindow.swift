@@ -4,10 +4,19 @@ import ServiceManagement
 import Combine
 
 /// 窗口模式
-enum WindowMode: String {
-    case pinned    // 钉住：一直在最前面（.floating）
-    case normal    // 取消钉住：普通窗口，点别的 App 会藏到后面
-    case desktop   // 桌面模式：贴在桌面背景上，被别的窗口盖住
+enum WindowMode: String, CaseIterable {
+    case desktop   // 桌面：贴在桌面背景上，被别的窗口盖住
+    case pinned    // 置顶：一直在最前面（.floating）
+    case normal    // 普通：普通窗口，点别的 App 会藏到后面
+
+    /// 设置里显示的名字
+    var name: String {
+        switch self {
+        case .desktop: return "桌面"
+        case .pinned: return "置顶"
+        case .normal: return "普通"
+        }
+    }
 }
 
 final class WindowSettings: ObservableObject {
@@ -24,28 +33,12 @@ final class WindowSettings: ObservableObject {
     @Published var translucent: Bool {
         didSet { UserDefaults.standard.set(translucent, forKey: "translucent"); changed.send() }
     }
-    /// 玻璃底下要不要加深色：0 不加（系统原样，默认）、1 加一点、2 再深一些。背后是亮色窗口时可以加深，字更清楚
-    @Published var glassLevel: Int {
-        didSet { UserDefaults.standard.set(glassLevel, forKey: "glassLevel"); changed.send() }
-    }
-    /// 半透明时背后的模糊程度（系统玻璃本身太糊，自己定一个轻一点的）
-    @Published var glassBlur: Int {
-        didSet { UserDefaults.standard.set(glassBlur, forKey: "glassBlur"); changed.send() }
-    }
-    /// 小组件样式（和 系统设置 → 桌面与程序坞 → 小组件样式 一样）：0 跟随系统（默认）、1 自动（不用时退后）、2 单色（一直退后）、3 全彩（一直不退后）
-    @Published var widgetColorStyle: Int {
-        didSet { UserDefaults.standard.set(widgetColorStyle, forKey: "widgetColorStyle"); changed.send() }
-    }
-    static let widgetColorStyleNames = ["跟随系统", "自动", "单色", "全彩"]
-    /// 实际用哪种：1 自动 / 2 单色 / 3 全彩。跟随系统时读系统的小组件样式（系统存的是 0 自动、1 单色、2 全彩；读不到当自动）
+    /// 小组件样式固定“跟随系统”（系统设置 → 桌面与程序坞 → 小组件样式）：实际用 1 自动 / 2 单色 / 3 全彩。
+    /// 系统存的是 0 自动、1 单色、2 全彩；读不到当自动
     var resolvedWidgetColorStyle: Int {
-        guard widgetColorStyle == 0 else { return widgetColorStyle }
         let sys = UserDefaults(suiteName: "com.apple.widgets")?.object(forKey: "widgetAppearance") as? Int ?? 0
         return [0: 1, 1: 2, 2: 3][sys] ?? 1
     }
-    static let glassBlurNames = ["少一点", "像系统小组件", "多一点"]
-    static let glassBlurRadius: [Int32] = [5, 10, 18]
-    static let glassLevelNames = ["最透（像小组件）", "加一点底色", "再浓一些（背后很花也看得清）"]
     /// 书架顶部显示“今天要做”汇总（所有在学的书的今天）
     @Published var showTodaySummary: Bool {
         didSet { UserDefaults.standard.set(showTodaySummary, forKey: "showTodaySummary") }
@@ -57,7 +50,7 @@ final class WindowSettings: ObservableObject {
     @Published var showInDock: Bool {
         didSet { UserDefaults.standard.set(showInDock, forKey: "showInDock"); dockChanged.send() }
     }
-    /// 今日便签窗口自己的固定方式（和计划窗口分开选）
+    /// Today窗口自己的固定方式（和计划窗口分开选）
     @Published var noteMode: WindowMode {
         didSet { UserDefaults.standard.set(noteMode.rawValue, forKey: "noteWindowMode"); changed.send() }
     }
@@ -73,6 +66,14 @@ final class WindowSettings: ObservableObject {
     let dockChanged = PassthroughSubject<Void, Never>()
 
     var mode: WindowMode { desktopMode ? .desktop : (pinned ? .pinned : .normal) }
+    /// 计划窗口的显示方式（桌面 / 置顶 / 普通），设置里一个选项管三种
+    var planMode: WindowMode {
+        get { mode }
+        set {
+            desktopMode = newValue == .desktop
+            if newValue != .desktop { pinned = newValue == .pinned }
+        }
+    }
 
     private init() {
         UserDefaults.standard.register(defaults: ["pinned": true, "desktopMode": false, "showInDock": true,
@@ -80,9 +81,6 @@ final class WindowSettings: ObservableObject {
         allowAPI = UserDefaults.standard.bool(forKey: "allowAPI")
         showTodaySummary = UserDefaults.standard.bool(forKey: "showTodaySummary")
         translucent = UserDefaults.standard.bool(forKey: "translucent")
-        glassLevel = UserDefaults.standard.object(forKey: "glassLevel") as? Int ?? 0
-        glassBlur = UserDefaults.standard.object(forKey: "glassBlur") as? Int ?? 1
-        widgetColorStyle = min(max(UserDefaults.standard.object(forKey: "widgetColorStyle") as? Int ?? 0, 0), 3)
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
@@ -262,13 +260,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var extraWindows: [NSWindow] = []
     /// 单独弹出的书窗口：书 id → 窗口
     private var bookPanels: [UUID: PlanPanel] = [:]
-    /// 今日便签的窗口（和主窗口一样能钉住、贴桌面、半透明）
+    /// Today的窗口（和主窗口一样能钉住、贴桌面、半透明）
     private(set) var notePanel: PlanPanel?
-    var notePanelForFollower: PlanPanel? { notePanel }
-    private var allPanels: [PlanPanel] { [panel, notePanel].compactMap { $0 } + bookPanels.values }
+    private(set) var regularNotePanel: PlanPanel?
+    private var allPanels: [PlanPanel] { [panel, notePanel, regularNotePanel].compactMap { $0 } + bookPanels.values }
+    /// Today、便签：用便签自己的显示方式、缩小样式
+    func isNotePanel(_ p: NSWindow) -> Bool { p === notePanel || p === regularNotePanel }
     private var dayTimer: Timer?
     /// 因为别的 App 全屏而临时藏起来的窗口（退出全屏后再放回来；你自己关掉的不在这里，不会被放回来）
     private var hiddenForFullScreen = Set<ObjectIdentifier>()
+    /// 置顶的窗口：调度中心时藏起来（桌面层系统自己会藏）
+    private lazy var missionControl = MissionControlWatcher { [weak self] in
+        (self?.allPanels ?? []).filter { $0.level == .floating }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -278,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         makeStatusItem()
         restoreBookWindows()
         if UserDefaults.standard.bool(forKey: Self.noteOpenKey) { openNoteWindow() }   // 上次开着便签，接着开
+        if UserDefaults.standard.bool(forKey: Self.regularNoteOpenKey) { openRegularNoteWindow() }
         LocalAPI.shared.start()
 
         // 书被删了 → 关掉它的单独窗口
@@ -324,6 +329,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appearanceObs = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.applyMode() }
         }
+        // 别的 App 到前面时才需要看“显示桌面”（这时才会退后）
+        FrontApp.shared.$otherAppInFront
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.missionControl.update() }
+            .store(in: &bag)
         WindowSettings.shared.dockChanged
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.applyDock(show: true) }
@@ -412,6 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.hidesOnDeactivate = false          // 切到别的 App 时不藏起来
         p.isReleasedWhenClosed = false
         p.minSize = minSize
+        p.backdrop = backdrop            // 最底层的玻璃底色也用这个窗口自己的那套（计划书 / 便签分开）
         p.delegate = self
         // 能缩小成一条（钉在最前面时不挡东西）
         let state = PanelState(title: title, icon: icon, autosave: autosave, normalMinSize: minSize)
@@ -440,6 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.sizingOptions = []          // 窗口大小自己管（缩小成一条时不被里面内容的最小高度撑开）
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
+        host.identifier = Self.hostID
         container.addSubview(host)
         p.contentView = container
         // 没有窗框（半透明）时四边四角加上调大小的细条（见 ResizeHandle）
@@ -487,20 +499,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         saveOpenBooks()
     }
 
-    // MARK: - 今日便签窗口
+    // MARK: - Today窗口
 
     private static let noteOpenKey = "noteWindowOpen"
 
-    /// 点小花：打开便签窗口（已经开着就拿到前面来）
+    /// 打开Today窗口（已经开着就拿到前面来）
     func openNoteWindow() {
         if let p = notePanel {
             hiddenForFullScreen.remove(ObjectIdentifier(p))
             p.orderFrontRegardless()
             return
         }
-        let p = makeFloatingPanel(title: "今日便签", autosave: "DailyPlanNote", offset: 376,
+        let p = makeFloatingPanel(title: "Today", autosave: "DailyPlanNote", offset: 376,
                                   root: DailyNoteWindowView(), size: WidgetSize.large,
-                                  icon: "camera.macro", backdrop: .note)
+                                  icon: "note.text", backdrop: .note)
         p.endsTypingOnOtherClick = true
         notePanel = p
         applyMode(to: p)
@@ -516,6 +528,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.delegate = nil
         p.close()
         UserDefaults.standard.set(false, forKey: Self.noteOpenKey)
+        rebuildMenu()
+    }
+
+    // MARK: - 便签窗口（一张，内容一直留着）
+
+    private static let regularNoteOpenKey = "regularNoteWindowOpen"
+
+    func openRegularNoteWindow() {
+        if let p = regularNotePanel {
+            hiddenForFullScreen.remove(ObjectIdentifier(p))
+            p.orderFrontRegardless()
+            return
+        }
+        let p = makeFloatingPanel(title: "便签", autosave: "DailyPlanRegularNote", offset: 376 * 2,
+                                  root: RegularNoteWindowView(), size: WidgetSize.large,
+                                  icon: "note", backdrop: .note)
+        p.endsTypingOnOtherClick = true
+        regularNotePanel = p
+        applyMode(to: p)
+        p.orderFrontRegardless()
+        UserDefaults.standard.set(true, forKey: Self.regularNoteOpenKey)
+        rebuildMenu()
+    }
+
+    func closeRegularNoteWindow() {
+        guard let p = regularNotePanel else { return }
+        regularNotePanel = nil
+        hiddenForFullScreen.remove(ObjectIdentifier(p))
+        p.delegate = nil
+        p.close()
+        UserDefaults.standard.set(false, forKey: Self.regularNoteOpenKey)
         rebuildMenu()
     }
 
@@ -547,6 +590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private static let glassID = NSUserInterfaceItemIdentifier("DailyPlanGlass")
     private static let tintID = NSUserInterfaceItemIdentifier("DailyPlanGlassTint")
+    private static let hostID = NSUserInterfaceItemIdentifier("DailyPlanContent")
 
     /// 玻璃：macOS 26 起用系统的“清透玻璃”（和桌面小组件一样），更早的系统退回深色毛玻璃
     private static func makeGlass() -> NSView {
@@ -608,17 +652,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if on, p.isKeyWindow { p.resignKey() }
         p.isOpaque = !frameless
         p.backgroundColor = frameless ? .clear : .windowBackgroundColor
-        p.appearance = on ? NSAppearance(named: .darkAqua) : nil     // 白字，跟系统小组件一样（白天晚上都是白字）
+        // 跟着系统浅色 / 深色：白天浅底深字，晚上深底浅字（规范 2.6）。
+        // 退后（vibrant / 单色）时背景去掉了，直接落在壁纸上：跟系统小组件一样用浅色字，再加一圈很淡的阴影托住，
+        // 亮壁纸、暗壁纸上都看得清（文字、编辑器、图标一起，因为是整个窗口的外观）
+        let recededNow = on && p.collapseState?.receded == true
+        p.appearance = recededNow ? NSAppearance(named: .darkAqua) : nil
+        if let host = p.contentView?.subviews.first(where: { $0.identifier == Self.hostID }) {
+            host.wantsLayer = true
+            host.layer?.shadowColor = NSColor.black.cgColor
+            host.layer?.shadowOffset = CGSize(width: 0, height: -0.5)
+            host.layer?.shadowRadius = 1.5
+            host.layer?.shadowOpacity = recededNow ? 0.7 : 0
+        }
         PanelState.setTrafficLights(p, hidden: on || p.collapseState?.collapsed == true)
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
             glass.isHidden = !on
-            // 跟系统小组件一样：白天（系统浅色）是清透玻璃，晚上（系统深色）加一层深色变暗透。
-            // 窗口自己固定用深色外观（白字），所以这里看的是系统的浅色 / 深色，不是窗口的
+            // 白天（系统浅色）玻璃上加一层浅色底，晚上（系统深色）加一层深色变暗透
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             // 底色按这个窗口自己的那套（计划书 / 便签分开，见 WidgetLook.swift）；
             // 不用时“退后”（见 RecedeEffect）：跟 Mac 桌面小组件一样，背景只剩模糊，不加底色
             let receded = p.collapseState?.receded == true
-            let tint = p.backdrop.tint(level: WindowSettings.shared.glassLevel, dark: dark, receded: receded)
+            let tint = p.backdrop.tint(dark: dark, receded: receded)
             let radius: CGFloat = circle ? PanelState.circleSize / 2 : WidgetSize.cornerRadius
             p.shapeRadius = frameless ? radius : 0
             p.refreshShape()
@@ -638,7 +692,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 tintView?.layer?.cornerRadius = radius
                 tintView?.layer?.cornerCurve = circle ? .circular : .continuous
                 tintView?.layer?.backgroundColor = p.backdrop.blurBase(tint).cgColor
-                WindowBlur.set(p, radius: WindowSettings.glassBlurRadius[max(0, min(2, WindowSettings.shared.glassBlur))])
+                WindowBlur.set(p, radius: p.backdrop.blurRadius)
             } else if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
                 g.tintColor = tint
                 g.cornerRadius = radius
@@ -656,12 +710,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 钉住 / 普通 / 桌面模式对所有窗口（主窗口 + 单独的书窗口）一起生效
     private func applyMode(to panel: PlanPanel) {
         // 便签窗口用自己的固定方式，其他窗口跟计划的设置
-        let mode = panel === notePanel ? WindowSettings.shared.noteMode : WindowSettings.shared.mode
+        let mode = isNotePanel(panel) ? WindowSettings.shared.noteMode : WindowSettings.shared.mode
         switch mode {
         // 不带 fullScreenAuxiliary。光这样还不够：在每个桌面都显示的窗口仍会出现在全屏画面上，所以另外在 spaceChanged 里全屏时藏起来
         case .pinned:
             panel.level = .floating
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
+            // .stationary：显示桌面（四指张开）时不被推开，跟系统小组件一样留着。
+            // 但这一层在调度中心里系统不会藏，所以由 MissionControlWatcher 看到调度中心时藏起来
+            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenNone]
         case .normal:
             panel.level = .normal
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
@@ -670,14 +726,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 但仍低于所有普通窗口，打开别的窗口会盖住它。
             // 不能用 desktopWindow + 1：那一层在桌面图标下面，点击会被 Finder 的图标层接走，窗口就点不动了。
             panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-            // 显示桌面时不被推走（跟桌面小组件一样留在原地）；调度中心里藏起来由 WidgetFollower 做
+            // .stationary：跟系统小组件一样——显示桌面（四指张开）时留着不动；
+            // 调度中心（三指上划）时系统自己把桌面这一层藏起来、退出后再放回来，不用 App 判断（实测）
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         }
         if panel.isVisible { panel.orderFrontRegardless() }
-        WidgetFollower.shared.update(self.allPanelsForFollower)
+        missionControl.update()
     }
 
-    var allPanelsForFollower: [PlanPanel] { allPanels }
 
     /// 程序坞图标：.regular = 程序坞 + ⌘Tab 里都有；.accessory = 只在菜单栏
     func applyDock(show: Bool) {
@@ -732,6 +788,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender === panel { panel.orderOut(nil); return false }
         if sender === notePanel { closeNoteWindow(); return false }
+        if sender === regularNotePanel { closeRegularNoteWindow(); return false }
         // 单独的书窗口：真关掉，下次启动不再自动打开
         if let id = bookPanels.first(where: { $0.value === sender })?.key {
             closeBookWindow(id)
@@ -774,40 +831,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let show = NSMenuItem(title: panel?.isVisible == true ? "隐藏窗口" : "显示窗口",
                               action: #selector(menuToggle), keyEquivalent: "")
         menu.addItem(show)
-        let note = NSMenuItem(title: "今日便签", action: #selector(menuNote), keyEquivalent: "")
+        let note = NSMenuItem(title: "Today", action: #selector(menuNote), keyEquivalent: "")
         note.state = notePanel != nil ? .on : .off
         menu.addItem(note)
+        let regular = NSMenuItem(title: "便签", action: #selector(menuRegularNote), keyEquivalent: "")
+        regular.state = regularNotePanel != nil ? .on : .off
+        menu.addItem(regular)
         menu.addItem(.separator())
 
-        let login = NSMenuItem(title: "开机启动", action: #selector(menuLogin), keyEquivalent: "")
-        login.state = LoginItem.isEnabled ? .on : .off
-        menu.addItem(login)
-
-        let pin = NSMenuItem(title: "钉住（一直在最前面）", action: #selector(menuPin), keyEquivalent: "")
-        pin.state = WindowSettings.shared.pinned ? .on : .off
-        pin.isEnabled = !WindowSettings.shared.desktopMode
-        menu.addItem(pin)
-
-        let dock = NSMenuItem(title: "在程序坞显示", action: #selector(menuDock), keyEquivalent: "")
-        dock.state = WindowSettings.shared.showInDock ? .on : .off
-        menu.addItem(dock)
-
-        let glassItem = NSMenuItem(title: "半透明背景（像桌面小组件）", action: #selector(menuGlass), keyEquivalent: "")
-        glassItem.state = WindowSettings.shared.translucent ? .on : .off
-        menu.addItem(glassItem)
-
-        let csItem = NSMenuItem(title: "小组件样式", action: nil, keyEquivalent: "")
-        let csMenu = NSMenu()
-        for (i, name) in WindowSettings.widgetColorStyleNames.enumerated() {
-            let it = NSMenuItem(title: name, action: #selector(menuWidgetColorStyle(_:)), keyEquivalent: "")
-            it.tag = i
-            it.state = WindowSettings.shared.widgetColorStyle == i ? .on : .off
-            it.target = self
-            csMenu.addItem(it)
+        // 显示：计划、便签分开选（桌面 / 置顶 / 普通）
+        for (title, forNote) in [("计划显示", false), ("便签显示", true)] {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            let now = forNote ? WindowSettings.shared.noteMode : WindowSettings.shared.planMode
+            for m in WindowMode.allCases {
+                let it = NSMenuItem(title: m.name, action: #selector(menuWindowMode(_:)), keyEquivalent: "")
+                it.representedObject = (forNote ? "note:" : "") + m.rawValue
+                it.state = now == m ? .on : .off
+                it.target = self
+                sub.addItem(it)
+            }
+            item.submenu = sub
+            menu.addItem(item)
         }
-        csItem.submenu = csMenu
-        csItem.isEnabled = WindowSettings.shared.translucent
-        menu.addItem(csItem)
 
         for (title, forNote) in [("计划的缩小样式", false), ("便签的缩小样式", true)] {
             let styleItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -824,9 +870,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             menu.addItem(styleItem)
         }
 
-        let desk = NSMenuItem(title: "桌面模式（贴在桌面上）", action: #selector(menuDesktop), keyEquivalent: "")
-        desk.state = WindowSettings.shared.desktopMode ? .on : .off
-        menu.addItem(desk)
+        let glassItem = NSMenuItem(title: "半透明（像桌面小组件）", action: #selector(menuGlass), keyEquivalent: "")
+        glassItem.state = WindowSettings.shared.translucent ? .on : .off
+        menu.addItem(glassItem)
+        menu.addItem(.separator())
+
+        let login = NSMenuItem(title: "开机启动", action: #selector(menuLogin), keyEquivalent: "")
+        login.state = LoginItem.isEnabled ? .on : .off
+        menu.addItem(login)
+        let dock = NSMenuItem(title: "在程序坞显示", action: #selector(menuDock), keyEquivalent: "")
+        dock.state = WindowSettings.shared.showInDock ? .on : .off
+        menu.addItem(dock)
 
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -854,10 +908,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         LoginItem.set(on)
         rebuildMenu()
     }
-    @objc private func menuPin() { WindowSettings.shared.pinned.toggle() }
     @objc private func menuDock() { WindowSettings.shared.showInDock.toggle() }
     @objc private func menuGlass() { WindowSettings.shared.translucent.toggle() }
-    @objc private func menuWidgetColorStyle(_ sender: NSMenuItem) { WindowSettings.shared.widgetColorStyle = sender.tag }
+    @objc private func menuWindowMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String else { return }
+        if raw.hasPrefix("note:") {
+            if let m = WindowMode(rawValue: String(raw.dropFirst(5))) { WindowSettings.shared.noteMode = m }
+        } else if let m = WindowMode(rawValue: raw) {
+            WindowSettings.shared.planMode = m
+        }
+    }
+    @objc private func menuRegularNote() { regularNotePanel != nil ? closeRegularNoteWindow() : openRegularNoteWindow() }
     @objc private func menuCollapseStyle(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String else { return }
         if raw.hasPrefix("note:") {
@@ -866,7 +927,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             WindowSettings.shared.collapseStyle = st
         }
     }
-    @objc private func menuDesktop() { WindowSettings.shared.desktopMode.toggle() }
 
     // MARK: - 导入 / 编辑用的独立窗口
 
@@ -1180,54 +1240,60 @@ extension NSSize: @retroactive Hashable {
 }
 
 
-/// 跟着桌面上的系统小组件一起显示 / 藏起来（只在“贴在桌面”模式）：
-/// 打开调度中心（三指 / 四指上划）时系统小组件会藏起来，每日计划也跟着藏；显示桌面时它们都留着。
-/// 系统没有“调度中心打开了”的通知。调度中心一打开，程序坞就盖上一个全屏窗口（显示桌面时没有），
-/// 每 0.1 秒看一眼它在不在，手势一开始就能发现（以前是等系统小组件的窗口消失，要等动画放完，慢半拍）
-final class WidgetFollower {
-    static let shared = WidgetFollower()
-    private var timer: Timer?
-    private var panels: [PlanPanel] = []
-    private var hidden = false
 
-    func update(_ all: [PlanPanel]) {
-        panels = all.filter { p in
-            let mode = p === (NSApp.delegate as? AppDelegate)?.notePanelForFollower ? WindowSettings.shared.noteMode : WindowSettings.shared.mode
-            return mode == .desktop
-        }
-        if panels.isEmpty {
-            timer?.invalidate(); timer = nil
-            setHidden(false, all)
-        } else if timer == nil {
-            let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+
+/// 看系统的两个窗口管理状态（只认系统 WindowManager 自己的窗口，程序坞弹出不会误判）：
+/// - 调度中心（三指上划）：屏幕最上面出现“桌面条”（layer 14、贴着顶、和屏幕一样宽）。
+///   置顶（.floating + .stationary）的窗口系统不会藏，这里帮它藏；桌面那一层系统自己会藏
+/// - 显示桌面（四指张开）：出现一整屏的“显示桌面”遮罩（layer 18）。这时跟点桌面空白处一样，
+///   小组件显示原来的颜色（不退后），窗口回来后再退后（FrontApp.showingDesktop）
+/// 只在需要时才看（有置顶窗口，或半透明时别的 App 在前面），每秒 8 次，很省
+final class MissionControlWatcher {
+    private let panels: () -> [NSWindow]
+    private var timer: Timer?
+    private var hidden: [NSWindow] = []
+
+    init(panels: @escaping () -> [NSWindow]) { self.panels = panels }
+
+    func update() {
+        let need = !panels().isEmpty || !hidden.isEmpty || FrontApp.shared.showingDesktop
+            || (WindowSettings.shared.translucent && FrontApp.shared.otherAppInFront)
+        if need, timer == nil {
+            let t = Timer(timeInterval: 0.125, repeats: true) { [weak self] _ in self?.tick() }
             RunLoop.main.add(t, forMode: .common)
             timer = t
-        }
-    }
-
-    static func missionControlOpen() -> Bool {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        let screens = NSScreen.screens.map(\.frame.size)
-        return list.contains { w in
-            guard (w[kCGWindowOwnerName as String] as? String).map({ $0 == "Dock" || $0 == "程序坞" }) == true,
-                  (w[kCGWindowLayer as String] as? Int ?? 0) > 0,
-                  let b = w[kCGWindowBounds as String] as? [String: Any],
-                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
-            return screens.contains { abs($0.width - r.width) < 1 && abs($0.height - r.height) < 1 }
+        } else if !need {
+            timer?.invalidate(); timer = nil
         }
     }
 
     private func tick() {
-        setHidden(Self.missionControlOpen(), panels)
+        let (mc, desk) = Self.state()
+        if FrontApp.shared.showingDesktop != desk { FrontApp.shared.showingDesktop = desk }
+        if mc {
+            for w in panels() where w.isVisible && !hidden.contains(w) {
+                w.orderOut(nil); hidden.append(w)
+            }
+        } else if !hidden.isEmpty {
+            let now = panels()      // 中途关掉的窗口不再拿出来
+            for w in hidden where now.contains(where: { $0 === w }) { w.orderFrontRegardless() }
+            hidden.removeAll()
+            update()
+        }
     }
 
-    private func setHidden(_ h: Bool, _ ps: [PlanPanel]) {
-        guard h != hidden else { return }
-        hidden = h
-        // 直接藏 / 直接出，不加自己的淡入淡出（节奏交给系统，跟着调度中心本身的动画走）
-        for p in ps {
-            p.ignoresMouseEvents = h
-            p.alphaValue = h ? 0 : 1
+    /// (调度中心开着, 正在显示桌面)
+    static func state() -> (Bool, Bool) {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return (false, false) }
+        let screens = NSScreen.screens.map(\.frame.size)
+        var mc = false, desk = false
+        for w in list where (w[kCGWindowOwnerName as String] as? String) == "WindowManager" {
+            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 14 || layer == 18,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                  let width = b["Width"], let height = b["Height"], (b["Y"] ?? 1) == 0 else { continue }
+            if layer == 14, screens.contains(where: { abs($0.width - width) < 1 }) { mc = true }
+            if layer == 18, screens.contains(where: { abs($0.width - width) < 1 && abs($0.height - height) < 1 }) { desk = true }
         }
+        return (mc, desk)
     }
 }

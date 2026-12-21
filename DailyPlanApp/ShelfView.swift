@@ -390,46 +390,68 @@ struct AppMenuItems: View {
     @EnvironmentObject var settings: WindowSettings
 
     var body: some View {
-        Toggle("开机启动", isOn: Binding(
-            get: { LoginItem.isEnabled },
-            set: { on in
-                UserDefaults.standard.set(!on, forKey: "loginItemUserDisabled")
-                LoginItem.set(on)
-            }))
-        Toggle("钉住（一直在最前面）", isOn: $settings.pinned).disabled(settings.desktopMode)
-        Toggle("桌面模式（贴在桌面上）", isOn: $settings.desktopMode)
-        Toggle("在程序坞显示", isOn: $settings.showInDock)
-        TimerMenu()
-        Button("今日便签") { AppDelegate.shared.openNoteWindow() }
+        // 成对的放在一行（横排）：计划 | 便签
+        Section("显示") {
+            ControlGroup {
+                Menu("计划") {
+                    Picker("计划", selection: $settings.planMode) { WindowModePickerItems() }.pickerStyle(.inline)
+                }
+                Menu("便签") {
+                    Picker("便签", selection: $settings.noteMode) { WindowModePickerItems() }.pickerStyle(.inline)
+                }
+            }
+        }
+        Section("便签") {
+            ControlGroup {
+                Button("Today") { AppDelegate.shared.openNoteWindow() }
+                Button("便签") { AppDelegate.shared.openRegularNoteWindow() }
+            }
+        }
+        Section("缩小样式") {
+            ControlGroup {
+                Menu("计划") {
+                    Picker("计划的", selection: $settings.collapseStyle) {
+                        ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+                    }.pickerStyle(.inline)
+                }
+                Menu("便签") {
+                    Picker("便签的", selection: $settings.noteCollapseStyle) {
+                        ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+                    }.pickerStyle(.inline)
+                }
+            }
+        }
+        Section("背景") {
+            Toggle("半透明（像桌面小组件）", isOn: $settings.translucent)
+        }
         Divider()
-        Picker("计划的缩小样式", selection: $settings.collapseStyle) {
-            ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+        TimerMenu()
+        Menu("更多") {
+            Toggle("开机启动", isOn: Binding(
+                get: { LoginItem.isEnabled },
+                set: { on in
+                    UserDefaults.standard.set(!on, forKey: "loginItemUserDisabled")
+                    LoginItem.set(on)
+                }))
+            Toggle("在程序坞显示", isOn: $settings.showInDock)
+            Toggle("允许 AI / 外部程序操控（MCP）", isOn: $settings.allowAPI)
+            Toggle("复习 / 重做提醒发系统通知", isOn: Binding(
+                get: { UserDefaults.standard.bool(forKey: "reviewNotify") },
+                set: { on in
+                    UserDefaults.standard.set(on, forKey: "reviewNotify")
+                    if on { ReviewNotifier.requestPermission() }
+                }))
         }
-        Picker("便签的缩小样式", selection: $settings.noteCollapseStyle) {
-            ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
-        }
-        Toggle("半透明背景（像桌面小组件）", isOn: $settings.translucent)
-        if settings.translucent {
-            Picker("玻璃底色", selection: $settings.glassLevel) {
-                ForEach(0..<3, id: \.self) { Text(WindowSettings.glassLevelNames[$0]).tag($0) }
-            }
-            Picker("模糊程度", selection: $settings.glassBlur) {
-                ForEach(0..<3, id: \.self) { Text(WindowSettings.glassBlurNames[$0]).tag($0) }
-            }
-            Picker("小组件样式", selection: $settings.widgetColorStyle) {
-                ForEach(0..<4, id: \.self) { Text(WindowSettings.widgetColorStyleNames[$0]).tag($0) }
-            }
-        }
-        Toggle("允许 AI / 外部程序操控（MCP）", isOn: $settings.allowAPI)
-        Toggle("复习 / 重做提醒发系统通知", isOn: Binding(
-            get: { UserDefaults.standard.bool(forKey: "reviewNotify") },
-            set: { on in
-                UserDefaults.standard.set(on, forKey: "reviewNotify")
-                if on { ReviewNotifier.requestPermission() }
-            }))
         Divider()
         Button("隐藏窗口") { AppDelegate.shared.panel.orderOut(nil) }
         Button("退出每日计划（⌘Q）") { NSApp.terminate(nil) }
+    }
+}
+
+/// 显示方式的三个选项：桌面 / 置顶 / 普通
+struct WindowModePickerItems: View {
+    var body: some View {
+        ForEach(WindowMode.allCases, id: \.self) { Text($0.name).tag($0) }
     }
 }
 

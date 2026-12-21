@@ -1,11 +1,44 @@
 import Foundation
 import Combine
 
-/// 小花便签：每天一张，只留今天和前一天（前一天的等问完“要继续吗”就删掉），存在 dailynotes.json
+/// 便签的内容存在哪：编辑器只管按 key 读写
+protocol NoteBacking {
+    func note(_ key: String) -> String
+    func set(_ key: String, _ text: String)
+    var version: Int { get }
+}
+
+/// 便签：只有一张，不分天，不会被清掉，存在 regularnote.json  { "text": "..." }
+final class RegularNoteStore: ObservableObject, NoteBacking {
+    static let shared = RegularNoteStore()
+    static let key = "regular"
+    private struct FileData: Codable { var text = "" }
+
+    @Published private(set) var text = ""
+    let version = 0
+    private var url: URL { PlanStore.dataDirectory().appendingPathComponent("regularnote.json") }
+
+    private init() {
+        if let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(FileData.self, from: data) { text = f.text }
+    }
+
+    func note(_ key: String) -> String { text }
+
+    func set(_ key: String, _ newText: String) {
+        guard newText != text else { return }
+        text = newText
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted]
+        if let data = try? enc.encode(FileData(text: newText)) { try? data.write(to: url, options: .atomic) }
+    }
+}
+
+/// Today：每天一张，只留今天和前一天（前一天的等问完“要继续吗”就删掉），存在 dailynotes.json
 ///   { "notes": { "2026-12-08": "- [ ] 买菜\n# 想法\n- 早点睡" }, "asked": ["2026-12-08"] }
 /// 内容用 GitHub 一样的写法（Markdown）存：
 ///   - [ ] 待办     - [x] 做完的待办     - 圆点     1. 编号     # 标题     其他就是正文
-final class DailyNoteStore: ObservableObject {
+final class DailyNoteStore: ObservableObject, NoteBacking {
     static let shared = DailyNoteStore()
 
     private struct FileData: Codable {

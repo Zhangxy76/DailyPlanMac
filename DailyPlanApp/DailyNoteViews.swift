@@ -1,19 +1,6 @@
 import SwiftUI
 import AppKit
 
-// MARK: - “今天要做”旁边的小花 → 每日便签
-
-struct DailyNoteButton: View {
-    var body: some View {
-        Button { AppDelegate.shared.openNoteWindow() } label: {
-            Image(systemName: "camera.macro")
-                .foregroundStyle(.pink)
-        }
-        .buttonStyle(.borderless)
-        .help("今日便签：单独一个窗口，和这个窗口一样能钉住、放在桌面")
-    }
-}
-
 /// 便签的单独窗口
 struct DailyNoteWindowView: View {
     @EnvironmentObject var settings: WindowSettings
@@ -51,8 +38,7 @@ struct DailyNoteView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Image(systemName: "camera.macro").foregroundStyle(.pink)
-            Text("今日便签").font(.headline)
+            Text("Today").font(.headline)
             Spacer()
             if onClose != nil {
                 CollapseButton()
@@ -61,32 +47,70 @@ struct DailyNoteView: View {
             if let onClose {
                 Button(action: onClose) { Image(systemName: "xmark") }
                     .padding(.leading, 6)
-                    .help("关掉便签（写的内容都在，点小花再打开）")
+                    .help("关掉便签（写的内容都在，设置 → 便签 → Today再打开）")
             }
         }
         .buttonStyle(.borderless)
     }
 }
 
-/// 便签窗口的固定方式：和计划窗口分开选
+// MARK: - 便签：一张，不分天，写什么一直留着
+
+/// 便签的单独窗口
+struct RegularNoteWindowView: View {
+    @EnvironmentObject var settings: WindowSettings
+    var body: some View {
+        RegularNoteView(onClose: { AppDelegate.shared.closeRegularNoteWindow() })
+            .padding(.top, settings.translucent ? 12 : 0)     // 无边框时顶部多留点，避开大圆角
+            .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)
+            .background(WindowBackground())
+    }
+}
+
+struct RegularNoteView: View {
+    var onClose: (() -> Void)? = nil
+    @StateObject private var editor = NoteEditorController()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("便签").font(.headline)
+                Spacer()
+                CollapseButton()
+                NoteModeMenu().padding(.leading, 4)
+                if let onClose {
+                    Button(action: onClose) { Image(systemName: "xmark") }
+                        .padding(.leading, 6)
+                        .help("关掉便签（写的内容都在，设置 → 便签 → 便签再打开）")
+                }
+            }
+            .buttonStyle(.borderless)
+            FormatBar(editor: editor)
+            NoteEditor(controller: editor, date: RegularNoteStore.key, backing: RegularNoteStore.shared)
+                .frame(maxHeight: .infinity)
+                .padding(6)
+                .widgetCard(Color.primary.opacity(0.04))
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// 便签的显示方式（桌面 / 置顶 / 普通）：和计划窗口分开选，Today和便签一起
 struct NoteModeMenu: View {
     @EnvironmentObject var settings: WindowSettings
 
     var body: some View {
         Menu {
-            Picker("便签的固定方式", selection: $settings.noteMode) {
-                Text("钉住（一直在最前面）").tag(WindowMode.pinned)
-                Text("普通窗口").tag(WindowMode.normal)
-                Text("贴在桌面").tag(WindowMode.desktop)
-            }
-            .pickerStyle(.inline)
+            Picker("便签显示", selection: $settings.noteMode) { WindowModePickerItems() }
+                .pickerStyle(.inline)
         } label: {
             Image(systemName: icon)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("便签的固定方式（和计划窗口分开）：\(name)")
+        .help("便签显示（和计划窗口分开）：\(settings.noteMode.name)")
     }
 
     private var icon: String {
@@ -94,13 +118,6 @@ struct NoteModeMenu: View {
         case .pinned: return "pin.fill"
         case .normal: return "pin.slash"
         case .desktop: return "menubar.dock.rectangle"
-        }
-    }
-    private var name: String {
-        switch settings.noteMode {
-        case .pinned: return "钉住"
-        case .normal: return "普通窗口"
-        case .desktop: return "贴在桌面"
         }
     }
 }
@@ -203,6 +220,8 @@ final class NoteEditorController: ObservableObject {
 struct NoteEditor: NSViewRepresentable {
     @ObservedObject var controller: NoteEditorController
     let date: String
+    /// 内容存在哪：Today（按日期），便签（一张）
+    var backing: NoteBacking = DailyNoteStore.shared
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -219,14 +238,14 @@ struct NoteEditor: NSViewRepresentable {
         tv.setup()
         tv.onChange = { [weak tv] in
             guard let tv, let d = tv.date else { return }
-            DailyNoteStore.shared.set(d, tv.markdown())
+            backing.set(d, tv.markdown())
         }
         tv.onKindChange = { k in
             DispatchQueue.main.async { if controller.currentKind != k { controller.currentKind = k } }
         }
         scroll.documentView = tv
         controller.textView = tv
-        tv.load(DailyNoteStore.shared.note(date), date: date, version: DailyNoteStore.shared.version)
+        tv.load(backing.note(date), date: date, version: backing.version)
         return scroll
     }
 
@@ -234,7 +253,7 @@ struct NoteEditor: NSViewRepresentable {
         guard let tv = scroll.documentView as? NoteTextView else { return }
         controller.textView = tv
         // 换了日期，或者外面改了内容（比如“带到今天”）→ 重新载入
-        let store = DailyNoteStore.shared
+        let store = backing
         if tv.date != date || tv.version != store.version {
             tv.load(store.note(date), date: date, version: store.version)
         }

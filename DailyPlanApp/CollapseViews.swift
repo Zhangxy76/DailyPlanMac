@@ -37,7 +37,8 @@ final class PanelState: ObservableObject {
 
     /// 设置里给这个窗口选的缩小样式（便签和计划分开选）
     var wantedStyle: CollapseStyle {
-        autosave == "DailyPlanNote" ? WindowSettings.shared.noteCollapseStyle : WindowSettings.shared.collapseStyle
+        autosave == "DailyPlanNote" || autosave == "DailyPlanRegularNote"
+            ? WindowSettings.shared.noteCollapseStyle : WindowSettings.shared.collapseStyle
     }
 
     init(title: String, icon: String, autosave: String, normalMinSize: NSSize) {
@@ -212,7 +213,7 @@ struct CollapsedBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: state.icon).foregroundStyle(state.icon == "camera.macro" ? Color.pink : .secondary)
+            Image(systemName: state.icon).foregroundStyle(.secondary)
             Text(state.title).font(.headline).lineLimit(1)
             Spacer(minLength: 4)
             Button { state.expand() } label: {
@@ -244,7 +245,7 @@ struct CollapsedCircle: View {
             }
             Image(systemName: state.icon)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(state.icon == "camera.macro" ? Color.pink : .secondary)
+                .foregroundStyle(.secondary)
         }
         .frame(width: PanelState.circleSize, height: PanelState.circleSize)
         .contentShape(Circle())
@@ -275,6 +276,8 @@ struct CollapseButton: View {
 final class FrontApp: ObservableObject {
     static let shared = FrontApp()
     @Published private(set) var otherAppInFront = false
+    /// 正在“显示桌面”（四指张开）：跟点桌面空白处一样，小组件不退后（MissionControlWatcher 设）
+    @Published var showingDesktop = false
     private init() {
         update(NSWorkspace.shared.frontmostApplication)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
@@ -301,7 +304,8 @@ struct RecedeEffect: ViewModifier {
     func body(content: Content) -> some View {
         // 小组件样式：单色 = 一直退后；全彩 = 一直不退后；自动 = 在用别的 App、鼠标也不在窗口上时退后
         let style = settings.resolvedWidgetColorStyle
-        let receded = settings.translucent && (style == 2 || (style == 1 && front.otherAppInFront && !hovering))
+        let receded = settings.translucent
+            && (style == 2 || (style == 1 && front.otherAppInFront && !front.showingDesktop && !hovering))
         content
             .environment(\.widgetReceded, receded)
             // 退后 = 去饱和（文字本来就是不透明灰阶，见 WidgetInk），不再整体调暗：规范里不用整体效果去模拟退后
