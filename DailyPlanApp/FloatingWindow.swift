@@ -32,6 +32,17 @@ final class WindowSettings: ObservableObject {
     @Published var glassBlur: Int {
         didSet { UserDefaults.standard.set(glassBlur, forKey: "glassBlur"); changed.send() }
     }
+    /// 小组件样式（和 系统设置 → 桌面与程序坞 → 小组件样式 一样）：0 跟随系统（默认）、1 自动（不用时退后）、2 单色（一直退后）、3 全彩（一直不退后）
+    @Published var widgetColorStyle: Int {
+        didSet { UserDefaults.standard.set(widgetColorStyle, forKey: "widgetColorStyle"); changed.send() }
+    }
+    static let widgetColorStyleNames = ["跟随系统", "自动", "单色", "全彩"]
+    /// 实际用哪种：1 自动 / 2 单色 / 3 全彩。跟随系统时读系统的小组件样式（系统存的是 0 自动、1 单色、2 全彩；读不到当自动）
+    var resolvedWidgetColorStyle: Int {
+        guard widgetColorStyle == 0 else { return widgetColorStyle }
+        let sys = UserDefaults(suiteName: "com.apple.widgets")?.object(forKey: "widgetAppearance") as? Int ?? 0
+        return [0: 1, 1: 2, 2: 3][sys] ?? 1
+    }
     static let glassBlurNames = ["少一点", "像系统小组件", "多一点"]
     static let glassBlurRadius: [Int32] = [5, 10, 18]
     static let glassLevelNames = ["最透（像小组件）", "加一点底色", "再浓一些（背后很花也看得清）"]
@@ -71,6 +82,7 @@ final class WindowSettings: ObservableObject {
         translucent = UserDefaults.standard.bool(forKey: "translucent")
         glassLevel = UserDefaults.standard.object(forKey: "glassLevel") as? Int ?? 0
         glassBlur = UserDefaults.standard.object(forKey: "glassBlur") as? Int ?? 1
+        widgetColorStyle = min(max(UserDefaults.standard.object(forKey: "widgetColorStyle") as? Int ?? 0, 0), 3)
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
@@ -189,6 +201,11 @@ final class PlanPanel: NSPanel {
             invalidateShadow()
         }
     }
+    func refreshShape() {
+        let sel = NSSelectorFromString("_cornerMaskChanged")
+        if responds(to: sel) { perform(sel) }
+        invalidateShadow()
+    }
     @objc func _cornerMask() -> NSImage? {
         guard shapeRadius > 0 else {
             let sel = NSSelectorFromString("_cornerMask")
@@ -196,13 +213,18 @@ final class PlanPanel: NSPanel {
             typealias Original = @convention(c) (AnyObject, Selector) -> NSImage?
             return unsafeBitCast(method_getImplementation(m), to: Original.self)(self, sel)
         }
-        let r = shapeRadius, side = r * 2 + 1
+        // 连续圆角比同样半径的圆弧拐得更长（约 1.53 倍），四角留够；缩成小圆时就是正圆
+        let round = collapseState?.isCircle != true
+        let r = shapeRadius, cap = round ? ceil(r * 1.6) : r, side = cap * 2 + 1
         let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let l = CALayer()
+            l.bounds = rect; l.cornerRadius = r; l.cornerCurve = round ? .continuous : .circular
+            l.backgroundColor = NSColor.black.cgColor; l.masksToBounds = true
+            l.render(in: ctx)
             return true
         }
-        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        img.capInsets = NSEdgeInsets(top: cap, left: cap, bottom: cap, right: cap)
         img.resizingMode = .stretch
         return img
     }
@@ -240,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var bookPanels: [UUID: PlanPanel] = [:]
     /// 今日便签的窗口（和主窗口一样能钉住、贴桌面、半透明）
     private(set) var notePanel: PlanPanel?
+    var notePanelForFollower: PlanPanel? { notePanel }
     private var allPanels: [PlanPanel] { [panel, notePanel].compactMap { $0 } + bookPanels.values }
     private var dayTimer: Timer?
     /// 因为别的 App 全屏而临时藏起来的窗口（退出全屏后再放回来；你自己关掉的不在这里，不会被放回来）
@@ -526,7 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if #available(macOS 26.0, *) {
             let g = NSGlassEffectView()
             g.style = .clear
-            g.cornerRadius = 22
+            g.cornerRadius = WidgetSize.cornerRadius
             // 点住、拖动窗口时不要切成“按下去”的玻璃效果，保持和平时一样
             // effectIsInteractive 是 macOS 27 才有的属性，旧版 Xcode 的 SDK 里没有；用运行时判断的写法，新旧 Xcode 都能编译
             let setter = NSSelectorFromString("setEffectIsInteractive:")
@@ -540,7 +563,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         v.blendingMode = .behindWindow
         v.state = .active
         v.wantsLayer = true
-        v.layer?.cornerRadius = 22
+        v.layer?.cornerRadius = WidgetSize.cornerRadius
+        v.layer?.cornerCurve = .continuous
         v.layer?.masksToBounds = true
         return v
     }
@@ -573,7 +597,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 不然缩小时边上被算成“能挪窗口”，放大后系统还按旧的算，按在边上就去挪窗口了，调不了大小
         let collapsedNow = p.collapseState?.collapsed == true
         for v in p.contentView?.subviews ?? [] where v is ResizeHandle { v.isHidden = !frameless || collapsedNow }
-        p.hasShadow = true
+        // 半透明（小组件样式）时不要投影：系统桌面小组件没有投影，有投影会沿着圆角画出一圈硬的深色细边
+        p.hasShadow = !on
         // 小组件样式：只有点到输入框才接收键盘；点按钮、打勾、拖动都不会变成当前窗口，玻璃保持小组件的样子
         p.becomesKeyOnlyIfNeeded = on
         if on, p.isKeyWindow { p.resignKey() }
@@ -590,8 +615,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 不用时“退后”（见 RecedeEffect）：跟 Mac 桌面小组件一样，背景只剩模糊，不加底色
             let receded = p.collapseState?.receded == true
             let tint = NSColor(white: 0.08, alpha: receded ? 0 : (dark ? [0.35, 0.5, 0.65][level] : [0, 0.18, 0.35][level]))
-            let radius: CGFloat = circle ? PanelState.circleSize / 2 : 22
+            let radius: CGFloat = circle ? PanelState.circleSize / 2 : WidgetSize.cornerRadius
             p.shapeRadius = frameless ? radius : 0
+            p.refreshShape()
             let ownBlur: Bool = {
                 guard #available(macOS 26.0, *), let g = glass as? NSGlassEffectView, WindowBlur.available,
                       g.responds(to: NSSelectorFromString("_variant")) else { return false }
@@ -606,7 +632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     g.cornerRadius = radius
                 }
                 tintView?.layer?.cornerRadius = radius
-                tintView?.layer?.cornerCurve = .continuous
+                tintView?.layer?.cornerCurve = circle ? .circular : .continuous
                 tintView?.layer?.backgroundColor = NSColor(white: 0.08, alpha: max(tint.alphaComponent, 0.02)).cgColor
                 WindowBlur.set(p, radius: WindowSettings.glassBlurRadius[max(0, min(2, WindowSettings.shared.glassBlur))])
             } else if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
@@ -616,6 +642,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 glass.wantsLayer = true
                 glass.layer?.backgroundColor = tint.cgColor
                 glass.layer?.cornerRadius = radius
+                glass.layer?.cornerCurve = circle ? .circular : .continuous
             }
         }
         if !on { WindowBlur.set(p, radius: 0) }
@@ -639,10 +666,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 但仍低于所有普通窗口，打开别的窗口会盖住它。
             // 不能用 desktopWindow + 1：那一层在桌面图标下面，点击会被 Finder 的图标层接走，窗口就点不动了。
             panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+            // 显示桌面时不被推走（跟桌面小组件一样留在原地）；调度中心里藏起来由 WidgetFollower 做
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         }
         if panel.isVisible { panel.orderFrontRegardless() }
+        WidgetFollower.shared.update(self.allPanelsForFollower)
     }
+
+    var allPanelsForFollower: [PlanPanel] { allPanels }
 
     /// 程序坞图标：.regular = 程序坞 + ⌘Tab 里都有；.accessory = 只在菜单栏
     func applyDock(show: Bool) {
@@ -761,6 +792,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         glassItem.state = WindowSettings.shared.translucent ? .on : .off
         menu.addItem(glassItem)
 
+        let csItem = NSMenuItem(title: "小组件样式", action: nil, keyEquivalent: "")
+        let csMenu = NSMenu()
+        for (i, name) in WindowSettings.widgetColorStyleNames.enumerated() {
+            let it = NSMenuItem(title: name, action: #selector(menuWidgetColorStyle(_:)), keyEquivalent: "")
+            it.tag = i
+            it.state = WindowSettings.shared.widgetColorStyle == i ? .on : .off
+            it.target = self
+            csMenu.addItem(it)
+        }
+        csItem.submenu = csMenu
+        csItem.isEnabled = WindowSettings.shared.translucent
+        menu.addItem(csItem)
+
         for (title, forNote) in [("计划的缩小样式", false), ("便签的缩小样式", true)] {
             let styleItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             let styleMenu = NSMenu()
@@ -809,6 +853,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuPin() { WindowSettings.shared.pinned.toggle() }
     @objc private func menuDock() { WindowSettings.shared.showInDock.toggle() }
     @objc private func menuGlass() { WindowSettings.shared.translucent.toggle() }
+    @objc private func menuWidgetColorStyle(_ sender: NSMenuItem) { WindowSettings.shared.widgetColorStyle = sender.tag }
     @objc private func menuCollapseStyle(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String else { return }
         if raw.hasPrefix("note:") {
@@ -1053,6 +1098,8 @@ enum WindowBlur {
 /// 调大小松手后，离哪个尺寸近（宽、高各自差不到 24 点）就吸过去，离得远就停在松手的地方
 enum WidgetSize {
     static let gap: CGFloat = 16
+    /// 圆角：量了桌面上的系统小组件，是 28 点的“连续圆角”（苹果那种越到边越缓的圆角，不是一段圆弧）
+    static let cornerRadius: CGFloat = 28
     static let cell: CGFloat = 180
     private static func span(_ n: CGFloat) -> CGFloat { n * cell - gap }
     static let small = NSSize(width: span(1), height: span(1))          // 164×164
@@ -1126,4 +1173,64 @@ enum WidgetAlign {
 
 extension NSSize: @retroactive Hashable {
     public func hash(into h: inout Hasher) { h.combine(width); h.combine(height) }
+}
+
+
+/// 跟着桌面上的系统小组件一起显示 / 藏起来（只在“贴在桌面”模式）：
+/// 打开调度中心（三指 / 四指上划）时系统小组件会藏起来，每日计划也跟着藏；显示桌面时它们都留着。
+/// 系统没有“调度中心打开了”的通知，所以每秒看几次系统小组件的窗口还在不在屏幕上
+final class WidgetFollower {
+    static let shared = WidgetFollower()
+    private var timer: Timer?
+    private var panels: [PlanPanel] = []
+    private var widgetIDs: Set<Int> = []
+    private var lastScan = Date.distantPast
+    private var hidden = false
+
+    func update(_ all: [PlanPanel]) {
+        panels = all.filter { p in
+            let mode = p === (NSApp.delegate as? AppDelegate)?.notePanelForFollower ? WindowSettings.shared.noteMode : WindowSettings.shared.mode
+            return mode == .desktop
+        }
+        if panels.isEmpty {
+            timer?.invalidate(); timer = nil
+            setHidden(false, all)
+        } else if timer == nil {
+            let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
+    }
+
+    private func tick() {
+        // 系统小组件是哪些窗口：隔几秒重新找一次（加了 / 删了小组件）
+        if Date().timeIntervalSince(lastScan) > 3 {
+            lastScan = Date()
+            let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+            widgetIDs = Set(all.compactMap { w -> Int? in
+                guard let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+                      NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.notificationcenterui",
+                      let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                      let wd = b["Width"], let ht = b["Height"], wd >= 100, ht >= 100, wd < 1000, ht < 1000,
+                      let layer = w[kCGWindowLayer as String] as? Int, layer < 0 else { return nil }
+                return w[kCGWindowNumber as String] as? Int
+            })
+        }
+        guard !widgetIDs.isEmpty else { setHidden(false, panels); return }   // 桌面上没有系统小组件：没法跟，照常显示
+        let on = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let anyShown = on.contains { widgetIDs.contains($0[kCGWindowNumber as String] as? Int ?? -1) }
+        setHidden(!anyShown, panels)
+    }
+
+    private func setHidden(_ h: Bool, _ ps: [PlanPanel]) {
+        guard h != hidden else { return }
+        hidden = h
+        for p in ps {
+            p.ignoresMouseEvents = h
+            NSAnimationContext.runAnimationGroup { c in
+                c.duration = 0.2
+                p.animator().alphaValue = h ? 0 : 1
+            }
+        }
+    }
 }

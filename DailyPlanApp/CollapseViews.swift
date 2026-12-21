@@ -298,7 +298,9 @@ struct RecedeEffect: ViewModifier {
     @State private var hovering = false
 
     func body(content: Content) -> some View {
-        let receded = settings.translucent && front.otherAppInFront && !hovering
+        // 小组件样式：单色 = 一直退后；全彩 = 一直不退后；自动 = 在用别的 App、鼠标也不在窗口上时退后
+        let style = settings.resolvedWidgetColorStyle
+        let receded = settings.translucent && (style == 2 || (style == 1 && front.otherAppInFront && !hovering))
         content
             .saturation(receded ? 0 : 1)
             .brightness(receded ? -0.18 : 0)

@@ -412,6 +412,9 @@ struct AppMenuItems: View {
             Picker("模糊程度", selection: $settings.glassBlur) {
                 ForEach(0..<3, id: \.self) { Text(WindowSettings.glassBlurNames[$0]).tag($0) }
             }
+            Picker("小组件样式", selection: $settings.widgetColorStyle) {
+                ForEach(0..<4, id: \.self) { Text(WindowSettings.widgetColorStyleNames[$0]).tag($0) }
+            }
         }
         Toggle("允许 AI / 外部程序操控（MCP）", isOn: $settings.allowAPI)
         Toggle("复习 / 重做提醒发系统通知", isOn: Binding(
