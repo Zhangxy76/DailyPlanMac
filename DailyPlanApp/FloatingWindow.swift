@@ -269,6 +269,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var dayTimer: Timer?
     /// 因为别的 App 全屏而临时藏起来的窗口（退出全屏后再放回来；你自己关掉的不在这里，不会被放回来）
     private var hiddenForFullScreen = Set<ObjectIdentifier>()
+    /// 桌面、置顶的窗口（.stationary，四指时固定不动）：调度中心里系统不会藏，由它藏起来、退出后放回
+    private lazy var missionControl = MissionControlWatcher { [weak self] in
+        guard let self else { return [] }
+        return self.allPanels.filter { self.modeOf($0) != .normal }
+    }
+    private func modeOf(_ p: PlanPanel) -> WindowMode {
+        isNotePanel(p) ? WindowSettings.shared.noteMode : WindowSettings.shared.mode
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -642,10 +650,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.isOpaque = !frameless
         p.backgroundColor = frameless ? .clear : .windowBackgroundColor
         // 跟着系统浅色 / 深色：白天浅底深字，晚上深底浅字（规范 2.6）。
-        // 退后（vibrant / 单色）时背景去掉了，直接落在壁纸上：跟系统小组件一样用浅色字。
-        // 不给文字加阴影：阴影会在字周围形成一圈光边，和系统小组件不一样（实测）
-        let recededNow = on && p.collapseState?.receded == true
-        p.appearance = recededNow ? NSAppearance(named: .darkAqua) : nil
+        // 退后时底色照样留着（和 WordNote 一样），字也照样跟着浅色 / 深色走
+        p.appearance = nil
         PanelState.setTrafficLights(p, hidden: on || p.collapseState?.collapsed == true)
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
             glass.isHidden = !on
@@ -697,7 +703,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 不带 fullScreenAuxiliary。光这样还不够：在每个桌面都显示的窗口仍会出现在全屏画面上，所以另外在 spaceChanged 里全屏时藏起来
         case .pinned:
             panel.level = .floating
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
+            // .stationary：显示桌面（四指）时固定不动，App 什么都不做；调度中心时由 MissionControlWatcher 藏
+            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenNone]
         case .normal:
             panel.level = .normal
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
@@ -706,12 +713,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 但仍低于所有普通窗口，打开别的窗口会盖住它。
             // 不能用 desktopWindow + 1：那一层在桌面图标下面，点击会被 Finder 的图标层接走，窗口就点不动了。
             panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-            // .transient：调度中心（三指上划）、显示桌面（四指）时都由系统藏起来、之后再放回来，
-            // App 不自己判断、不加动画。和 WordNote 的组件一样。
+            // .stationary：显示桌面（四指）时固定在桌面上不动，App 什么都不做。
+            // 调度中心（三指上划）时系统不会藏这一层（实测还在），由 MissionControlWatcher 藏起来、退出后放回
             // .fullScreenNone 和置顶 / 普通一样带上：别的 App 全屏时不进全屏画面，免得闪一帧才被 spaceChanged 藏掉
-            panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenNone]
+            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
         }
         if panel.isVisible { panel.orderFrontRegardless() }
+        missionControl.update()
     }
 
 
@@ -1219,5 +1227,109 @@ extension NSSize: @retroactive Hashable {
     public func hash(into h: inout Hasher) { h.combine(width); h.combine(height) }
 }
 
+/// 调度中心（三指上划）时，桌面、置顶的窗口（.stationary，系统不会藏）跟系统小组件一起淡出、回来时一起淡入。
+/// 时机照真手势实测（每 15 毫秒记一次）：
+/// - 手指刚开始上划时，顶部桌面条（WindowManager layer 14）就出来了，但系统小组件一点不动；
+///   划到一半又缩回去时也只有桌面条——所以不能看它
+/// - 真正进入调度中心时，系统铺上一整屏“遮罩”（WindowManager layer 19），之后约 0.28 秒系统小组件淡完消失
+///   → 遮罩一出现就开始淡出，0.28 秒淡完，和系统小组件同时没掉
+/// - 三指下划回来：系统小组件的窗口重新出现、遮罩随即撤掉 → 这时开始淡入
+/// 显示桌面（四指）时的整屏遮罩是 layer 18，不会被当成调度中心——四指时什么都不做。
+/// 只在有桌面 / 置顶窗口时才看，每秒 40 次
+final class MissionControlWatcher {
+    /// 系统小组件约 0.28 秒淡完；发现遮罩最多晚一拍（0.025 秒），所以自己少用一点，最后一下不拖
+    static let fadeOut: TimeInterval = 0.24
+    static let fadeIn: TimeInterval = 0.22
+    private let panels: () -> [NSWindow]
+    private var timer: Timer?
+    private var faded: [NSWindow] = []
+    private var active = false
+    private var sawWidgetsGone = false
+    /// 已经开始淡入，但遮罩可能还要留一会儿：等它没了才算真的退出，免得当成又进了一次
+    private var leaving = false
 
+    init(panels: @escaping () -> [NSWindow]) { self.panels = panels }
 
+    func update() {
+        let need = !panels().isEmpty || active || leaving
+        if need, timer == nil {
+            let t = Timer(timeInterval: 0.025, repeats: true) { [weak self] _ in self?.tick() }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        } else if !need {
+            timer?.invalidate(); timer = nil
+        }
+    }
+
+    private func tick() {
+        let s = Self.state()
+        if leaving {
+            if !s.shield { leaving = false; update() }
+            return
+        }
+        if !active {
+            guard s.shield else { return }
+            active = true
+            sawWidgetsGone = false
+            for w in panels() where w.isVisible && w.alphaValue > 0 {
+                faded.append(w)
+                Self.fade(w, in: false)
+            }
+            return
+        }
+        if s.widgets == 0 { sawWidgetsGone = true }
+        let back = (sawWidgetsGone && s.widgets > 0) || !s.shield
+        guard back else {
+            // 调度中心里新打开 / 新切成桌面、置顶的窗口也藏起来
+            for w in panels() where w.isVisible && w.alphaValue > 0 && !faded.contains(where: { $0 === w }) {
+                faded.append(w); w.alphaValue = 0; w.ignoresMouseEvents = true
+            }
+            return
+        }
+        active = false
+        leaving = s.shield
+        let now = panels()
+        for w in faded {
+            if now.contains(where: { $0 === w }) { Self.fade(w, in: true) }
+            else { w.alphaValue = 1; w.ignoresMouseEvents = false }   // 中途关掉或改成普通：直接恢复
+        }
+        faded.removeAll()
+        update()
+    }
+
+    private static func fade(_ w: NSWindow, in on: Bool) {
+        w.ignoresMouseEvents = !on
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = on ? fadeIn : fadeOut
+            // 淡出：越到后面越快，最后一下干脆消失，不拖尾；淡入：一开始就出来，后面放缓
+            ctx.timingFunction = CAMediaTimingFunction(name: on ? .easeOut : .easeIn)
+            w.animator().alphaValue = on ? 1 : 0
+        }
+    }
+
+    private static var widgetPID: pid_t?
+
+    /// shield：调度中心的整屏遮罩在（真正进了调度中心）；widgets：屏幕上系统桌面小组件的窗口数
+    static func state() -> (shield: Bool, widgets: Int) {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return (false, 0) }
+        if widgetPID.map({ NSRunningApplication(processIdentifier: $0) == nil }) ?? true {
+            widgetPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first?.processIdentifier
+        }
+        let screens = NSScreen.screens.map(\.frame.size)
+        let widgetLayer = Int(CGWindowLevelForKey(.desktopIconWindow)) + 2
+        func num(_ v: Any?) -> CGFloat { (v as? NSNumber).map { CGFloat($0.doubleValue) } ?? -1 }
+        var shield = false, widgets = 0
+        for w in list {
+            let layer = Int(num(w[kCGWindowLayer as String]))
+            if let pid = widgetPID, (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid, layer == widgetLayer {
+                widgets += 1; continue
+            }
+            let owner = w[kCGWindowOwnerName as String] as? String
+            guard layer == 19, owner == "WindowManager" || owner == "窗口管理器",
+                  let b = w[kCGWindowBounds as String] as? [String: Any] else { continue }
+            let width = num(b["Width"]), height = num(b["Height"])
+            if screens.contains(where: { abs($0.width - width) < 2 && abs($0.height - height) < 2 }) { shield = true }
+        }
+        return (shield, widgets)
+    }
+}

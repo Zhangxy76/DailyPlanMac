@@ -28,11 +28,10 @@ struct Backdrop {
                                darkTint: NSColor(white: 0.08, alpha: 0.35),
                                minAlpha: 0.02, blurRadius: 10)
 
-    /// 半透明时的底色。退后（vibrant / 单色）时跟系统去掉 containerBackground 一样整块去掉、只剩模糊，
-    /// 不留色块；字靠浅色 + 淡阴影看清（见 applyLook）
+    /// 半透明时的底色。和 WordNote 一样：退后（vibrant / 单色）时底色照样留着，只去掉颜色（见 RecedeEffect），
+    /// 不然整块透明、太透看不清
     func tint(dark: Bool, receded: Bool) -> NSColor {
-        let c = dark ? darkTint : lightTint
-        return c.withAlphaComponent(receded ? 0 : c.alphaComponent)
+        dark ? darkTint : lightTint
     }
 
     /// 自己定模糊程度时，铺在玻璃下面的那层
