@@ -121,7 +121,7 @@ struct StudyTimerView: View {
         .controlSize(.small)
         .buttonStyle(.borderless)
         .padding(8)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .widgetCard(Color.primary.opacity(0.04))
         .help("和任务不挂钩：点一个时长就开始，到点响一声并弹通知")
     }
 

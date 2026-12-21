@@ -128,6 +128,8 @@ enum LoginItem {
 
 /// 能接收键盘输入的浮动面板
 final class PlanPanel: NSPanel {
+    /// 这个窗口用哪套底色（计划书 / 便签，见 WidgetLook.swift）
+    var backdrop = Backdrop.plan
     override var canBecomeKey: Bool { true }
     /// 半透明（小组件样式）时不当“主窗口”：一变成当前窗口，系统就把玻璃切成全透的样子
     override var canBecomeMain: Bool { !WindowSettings.shared.translucent }
@@ -397,7 +399,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func makeFloatingPanel<V: View>(title: String, autosave: String, offset: CGFloat, root: V,
                                             size: NSSize = WidgetSize.large,
                                             icon: String = "calendar",
-                                            minSize: NSSize = WidgetSize.small) -> PlanPanel {
+                                            minSize: NSSize = WidgetSize.small,
+                                            backdrop: Backdrop = .plan) -> PlanPanel {
         let p = PlanPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
@@ -431,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         container.addSubview(glass)
         let host = NSHostingView(
             rootView: CollapsibleRoot(state: state, content: root)
+                .environment(\.backdrop, backdrop)
                 .environmentObject(PlanStore.shared)
                 .environmentObject(WindowSettings.shared))
         host.sizingOptions = []          // 窗口大小自己管（缩小成一条时不被里面内容的最小高度撑开）
@@ -496,7 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let p = makeFloatingPanel(title: "今日便签", autosave: "DailyPlanNote", offset: 376,
                                   root: DailyNoteWindowView(), size: WidgetSize.large,
-                                  icon: "camera.macro")
+                                  icon: "camera.macro", backdrop: .note)
         p.endsTypingOnOtherClick = true
         notePanel = p
         applyMode(to: p)
@@ -611,10 +615,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 跟系统小组件一样：白天（系统浅色）是清透玻璃，晚上（系统深色）加一层深色变暗透。
             // 窗口自己固定用深色外观（白字），所以这里看的是系统的浅色 / 深色，不是窗口的
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let level = max(0, min(2, WindowSettings.shared.glassLevel))
+            // 底色按这个窗口自己的那套（计划书 / 便签分开，见 WidgetLook.swift）；
             // 不用时“退后”（见 RecedeEffect）：跟 Mac 桌面小组件一样，背景只剩模糊，不加底色
             let receded = p.collapseState?.receded == true
-            let tint = NSColor(white: 0.08, alpha: receded ? 0 : (dark ? [0.35, 0.5, 0.65][level] : [0, 0.18, 0.35][level]))
+            let tint = p.backdrop.tint(level: WindowSettings.shared.glassLevel, dark: dark, receded: receded)
             let radius: CGFloat = circle ? PanelState.circleSize / 2 : WidgetSize.cornerRadius
             p.shapeRadius = frameless ? radius : 0
             p.refreshShape()
@@ -633,7 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 tintView?.layer?.cornerRadius = radius
                 tintView?.layer?.cornerCurve = circle ? .circular : .continuous
-                tintView?.layer?.backgroundColor = NSColor(white: 0.08, alpha: max(tint.alphaComponent, 0.02)).cgColor
+                tintView?.layer?.backgroundColor = p.backdrop.blurBase(tint).cgColor
                 WindowBlur.set(p, radius: WindowSettings.glassBlurRadius[max(0, min(2, WindowSettings.shared.glassBlur))])
             } else if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
                 g.tintColor = tint
@@ -1220,12 +1224,10 @@ final class WidgetFollower {
     private func setHidden(_ h: Bool, _ ps: [PlanPanel]) {
         guard h != hidden else { return }
         hidden = h
+        // 直接藏 / 直接出，不加自己的淡入淡出（节奏交给系统，跟着调度中心本身的动画走）
         for p in ps {
             p.ignoresMouseEvents = h
-            NSAnimationContext.runAnimationGroup { c in
-                c.duration = h ? 0.12 : 0.25
-                p.animator().alphaValue = h ? 0 : 1
-            }
+            p.alphaValue = h ? 0 : 1
         }
     }
 }

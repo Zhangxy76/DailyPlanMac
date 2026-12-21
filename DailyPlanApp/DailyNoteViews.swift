@@ -20,7 +20,7 @@ struct DailyNoteWindowView: View {
     var body: some View {
         DailyNoteView(onClose: { AppDelegate.shared.closeNoteWindow() })
             .padding(.top, settings.translucent ? 12 : 0)     // 无边框时顶部多留点，避开大圆角
-            .frame(minWidth: 280, minHeight: 300)
+            .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)   // 不写死：最小就是小号小组件
             .background(WindowBackground())
     }
 }
@@ -41,7 +41,7 @@ struct DailyNoteView: View {
             NoteEditor(controller: editor, date: plans.today)
                 .frame(maxHeight: .infinity)
                 .padding(6)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                .widgetCard(Color.primary.opacity(0.04))
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -145,7 +145,7 @@ struct CarryOverCard: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+        .widgetCard(Color.orange.opacity(0.15))
         .onAppear { if !ready { picked = Set(items.indices); ready = true } }   // 默认全选
     }
 }

@@ -58,7 +58,7 @@ struct CheckinCalendar: View {
             .foregroundStyle(.secondary)
         }
         .padding(10)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .widgetCard(Color.primary.opacity(0.04))
     }
 
     /// 第一天前面空几格（周一开头）
@@ -155,7 +155,7 @@ struct DueList: View {
             .font(.subheadline)
             .buttonStyle(.borderless)
             .padding(8)
-            .background(Color.blue.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .widgetCard(Color.blue.opacity(0.06))
         }
     }
 }
@@ -197,7 +197,7 @@ struct WrongBookView: View {
                         .buttonStyle(.borderless)
                     }
                     .padding(10)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    .widgetCard(Color.primary.opacity(0.04))
                 }
             }
             .padding(12)

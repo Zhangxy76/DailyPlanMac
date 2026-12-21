@@ -51,6 +51,7 @@ struct BookBrief: View {
     let plan: Plan
     let onOpen: () -> Void
     @State private var hovering = false
+    @Environment(\.panelFamily) private var family
 
     var body: some View {
         Button(action: onOpen) {
@@ -58,12 +59,15 @@ struct BookBrief: View {
                 Circle().fill(store.tint(plan)).frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(plan.name).font(.callout).lineLimit(1)
-                    Text(brief).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    // 小号（一格）放不下两行：只留书名
+                    if family != .small {
+                        Text(brief).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 6).padding(.horizontal, 6)
-            .background(Color.primary.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .widgetCard(Color.primary.opacity(hovering ? 0.06 : 0))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -348,7 +352,7 @@ struct BookCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            .widgetCard(Color.primary.opacity(0.04))
             .overlay(RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(isCurrent ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: isCurrent ? 1.5 : 1))
             .contentShape(Rectangle())
@@ -457,7 +461,7 @@ struct TodaySummaryView: View {
             .padding(.bottom, 12)
             .padding(.top, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+            .widgetCard(Color.accentColor.opacity(0.07))
         }
     }
 
@@ -503,7 +507,6 @@ struct TodaySummaryView: View {
                 .padding(.top, 4)
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
-                .animation(.easeOut(duration: 0.12), value: hovering)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     header(small: false)
@@ -517,7 +520,7 @@ struct TodaySummaryView: View {
                     Button(action: onOpen) {
                         HStack(spacing: 4) {
                             Text(plan.name).font(small ? .subheadline : .subheadline.bold()).lineLimit(1)
-                                .foregroundStyle(small ? Color.secondary : Color.primary)
+                                .foregroundStyle(small ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                             Text(resting ? "· 今天休息" : "· Day \(day.day)").font(.subheadline).foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary)
                         }
@@ -595,6 +598,7 @@ struct RestNote: View {
     @EnvironmentObject var store: PlanStore
     let plan: Plan
     let next: PlanDay
+    @Environment(\.panelFamily) private var family
 
     var body: some View {
         let over = store.isOverLimitRest(plan)
@@ -603,9 +607,13 @@ struct RestNote: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(over ? "今天休息（次数已用完，连续打卡会中断）" : "今天休息，连续打卡不会断").font(.callout)
                     .foregroundStyle(over ? Color.orange : .primary)
-                Text("休息次数：已用 \(store.restUsed(plan)) / \(store.restAllowance(plan)) 次").font(.subheadline).foregroundStyle(.secondary)
-                Text("明天 \(DateUtil.short(next.date)) 继续 Day \(next.day)：\(next.learnTopic)")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(family.isShort ? 1 : nil)
+                // 一格高（小 / 中）放不下：次要的两行不显示
+                if !family.isShort {
+                    Text("休息次数：已用 \(store.restUsed(plan)) / \(store.restAllowance(plan)) 次").font(.subheadline).foregroundStyle(.secondary)
+                    Text("明天 \(DateUtil.short(next.date)) 继续 Day \(next.day)：\(next.learnTopic)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -714,7 +722,7 @@ struct PausedBooksRow: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
+            .widgetCard(Color.primary.opacity(0.03))
         }
     }
 }

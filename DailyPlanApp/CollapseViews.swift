@@ -184,6 +184,7 @@ struct CollapsibleRoot<Content: View>: View {
     var body: some View {
         ZStack(alignment: .top) {
             content
+                .modifier(WidgetContainer())
                 .modifier(RecedeEffect())
                 .opacity(state.collapsed ? 0 : 1)
                 .allowsHitTesting(!state.collapsed)
@@ -289,7 +290,7 @@ final class FrontApp: ObservableObject {
 }
 
 /// 半透明（小组件样式）时：你在用别的 App、鼠标也不在窗口上，就像 Mac 桌面小组件那样“退后”——
-/// 内容变成不透明的灰色（按苹果的说法用灰阶，不用白色加透明），背景去掉底色只剩模糊；
+/// 内容去饱和成灰阶，卡片底和窗口底色都去掉只剩模糊（像系统去掉 containerBackground）；
 /// 鼠标放上来、回到桌面或用每日计划时，马上恢复
 struct RecedeEffect: ViewModifier {
     @EnvironmentObject var settings: WindowSettings
@@ -302,9 +303,10 @@ struct RecedeEffect: ViewModifier {
         let style = settings.resolvedWidgetColorStyle
         let receded = settings.translucent && (style == 2 || (style == 1 && front.otherAppInFront && !hovering))
         content
+            .environment(\.widgetReceded, receded)
+            // 退后 = 去饱和（文字本来就是不透明灰阶，见 WidgetInk），不再整体调暗：规范里不用整体效果去模拟退后
             .saturation(receded ? 0 : 1)
-            .brightness(receded ? -0.18 : 0)
-            .animation(.easeOut(duration: 0.3), value: receded)
+            // 不加自己的过渡动画：切换的时机和节奏交给系统（直接切换）
             .onHover { hovering = $0 }
             .onAppear { panelState?.receded = receded }
             .onChange(of: receded) { _, r in panelState?.receded = r }

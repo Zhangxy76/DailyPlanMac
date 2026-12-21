@@ -278,7 +278,7 @@ struct TodayView: View {
                         Button("取消休息") { store.cancelRest(plan.id) }.buttonStyle(.borderless).font(.subheadline)
                     }
                     .padding(10)
-                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    .widgetCard(Color.secondary.opacity(0.1))
                     TimerBanner()
                 } else if let day = state.day {
                     DayDetail(plan: plan, day: day)
@@ -339,7 +339,7 @@ struct PausedCard: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .widgetCard(Color.secondary.opacity(0.1))
     }
 }
 
@@ -376,7 +376,7 @@ struct MissedPrompt: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+            .widgetCard(Color.orange.opacity(0.15))
         }
     }
 
@@ -427,7 +427,7 @@ struct CarriedDayRows: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        .widgetCard(Color.orange.opacity(0.07))
     }
 }
 
@@ -495,6 +495,7 @@ struct CheckRow: View {
     let text: String
     let review: Bool
     let onTap: () -> Void
+    @Environment(\.panelFamily) private var family
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -511,6 +512,7 @@ struct CheckRow: View {
                         .strikethrough(checked, color: .secondary)
                         .foregroundStyle(checked ? .secondary : .primary)
                         .multilineTextAlignment(.leading)
+                        .lineLimit(family.isShort ? 1 : nil)        // 一格高（小 / 中）：只显示一行，点开看全文
                     if review {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
                             .help("这天有待确认的地方，去“编辑当前计划”里改")
@@ -570,7 +572,7 @@ struct NoteCard: View {
                         .frame(minHeight: 60)
                         .scrollContentBackground(.hidden)
                         .padding(4)
-                        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))   // 输入框：不是装饰，一直显示
                 }
             }
             .padding(14)
@@ -679,7 +681,7 @@ struct OverviewView: View {
                         }
                         .padding(8)
                         .contentShape(Rectangle())
-                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                        .widgetCard(Color.primary.opacity(0.04))
                     }
                     .buttonStyle(.plain)
 
@@ -805,10 +807,4 @@ enum PlanActions {
     }
 }
 
-/// 窗口底色：半透明时交给系统毛玻璃（透出桌面），不透明时就是原来的样子
-struct WindowBackground: View {
-    @EnvironmentObject var settings: WindowSettings
-    var body: some View {
-        if settings.translucent { Color.clear } else { Rectangle().fill(.regularMaterial) }
-    }
-}
+// 窗口底色（WindowBackground）在 WidgetLook.swift：计划书和便签各一套
