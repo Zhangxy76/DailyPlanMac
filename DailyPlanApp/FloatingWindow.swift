@@ -269,10 +269,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var dayTimer: Timer?
     /// 因为别的 App 全屏而临时藏起来的窗口（退出全屏后再放回来；你自己关掉的不在这里，不会被放回来）
     private var hiddenForFullScreen = Set<ObjectIdentifier>()
-    /// 置顶的窗口：调度中心时藏起来（桌面层系统自己会藏）
-    private lazy var missionControl = MissionControlWatcher { [weak self] in
-        (self?.allPanels ?? []).filter { $0.level == .floating }
-    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -329,11 +325,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appearanceObs = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.applyMode() }
         }
-        // 别的 App 到前面时才需要看“显示桌面”（这时才会退后）
-        FrontApp.shared.$otherAppInFront
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.missionControl.update() }
-            .store(in: &bag)
         WindowSettings.shared.dockChanged
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.applyDock(show: true) }
@@ -451,7 +442,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.sizingOptions = []          // 窗口大小自己管（缩小成一条时不被里面内容的最小高度撑开）
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
-        host.identifier = Self.hostID
         container.addSubview(host)
         p.contentView = container
         // 没有窗框（半透明）时四边四角加上调大小的细条（见 ResizeHandle）
@@ -590,7 +580,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private static let glassID = NSUserInterfaceItemIdentifier("DailyPlanGlass")
     private static let tintID = NSUserInterfaceItemIdentifier("DailyPlanGlassTint")
-    private static let hostID = NSUserInterfaceItemIdentifier("DailyPlanContent")
 
     /// 玻璃：macOS 26 起用系统的“清透玻璃”（和桌面小组件一样），更早的系统退回深色毛玻璃
     private static func makeGlass() -> NSView {
@@ -653,17 +642,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.isOpaque = !frameless
         p.backgroundColor = frameless ? .clear : .windowBackgroundColor
         // 跟着系统浅色 / 深色：白天浅底深字，晚上深底浅字（规范 2.6）。
-        // 退后（vibrant / 单色）时背景去掉了，直接落在壁纸上：跟系统小组件一样用浅色字，再加一圈很淡的阴影托住，
-        // 亮壁纸、暗壁纸上都看得清（文字、编辑器、图标一起，因为是整个窗口的外观）
+        // 退后（vibrant / 单色）时背景去掉了，直接落在壁纸上：跟系统小组件一样用浅色字。
+        // 不给文字加阴影：阴影会在字周围形成一圈光边，和系统小组件不一样（实测）
         let recededNow = on && p.collapseState?.receded == true
         p.appearance = recededNow ? NSAppearance(named: .darkAqua) : nil
-        if let host = p.contentView?.subviews.first(where: { $0.identifier == Self.hostID }) {
-            host.wantsLayer = true
-            host.layer?.shadowColor = NSColor.black.cgColor
-            host.layer?.shadowOffset = CGSize(width: 0, height: -0.5)
-            host.layer?.shadowRadius = 1.5
-            host.layer?.shadowOpacity = recededNow ? 0.7 : 0
-        }
         PanelState.setTrafficLights(p, hidden: on || p.collapseState?.collapsed == true)
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
             glass.isHidden = !on
@@ -715,9 +697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 不带 fullScreenAuxiliary。光这样还不够：在每个桌面都显示的窗口仍会出现在全屏画面上，所以另外在 spaceChanged 里全屏时藏起来
         case .pinned:
             panel.level = .floating
-            // .stationary：显示桌面（四指张开）时不被推开，跟系统小组件一样留着。
-            // 但这一层在调度中心里系统不会藏，所以由 MissionControlWatcher 看到调度中心时藏起来
-            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenNone]
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
         case .normal:
             panel.level = .normal
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
@@ -726,12 +706,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 但仍低于所有普通窗口，打开别的窗口会盖住它。
             // 不能用 desktopWindow + 1：那一层在桌面图标下面，点击会被 Finder 的图标层接走，窗口就点不动了。
             panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-            // .stationary：跟系统小组件一样——显示桌面（四指张开）时留着不动；
-            // 调度中心（三指上划）时系统自己把桌面这一层藏起来、退出后再放回来，不用 App 判断（实测）
-            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            // .transient：调度中心（三指上划）、显示桌面（四指）时都由系统藏起来、之后再放回来，
+            // App 不自己判断、不加动画。和 WordNote 的组件一样。
+            // .fullScreenNone 和置顶 / 普通一样带上：别的 App 全屏时不进全屏画面，免得闪一帧才被 spaceChanged 藏掉
+            panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenNone]
         }
         if panel.isVisible { panel.orderFrontRegardless() }
-        missionControl.update()
     }
 
 
@@ -951,11 +931,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-/// 判断某块屏幕现在是不是别的 App 的全屏画面。
-/// 窗口设成“在每个桌面都显示”，系统也把全屏画面当成一个桌面，所以要自己判断。
-/// 用的是系统内部记录的“当前桌面类型”（4 = 全屏）；以后系统不提供了，就当作不是全屏，窗口照常显示。
-/// 默认只有当前在用的 App 能改鼠标样子；窗口不钉住、App 在后台时，放到边上箭头也不变。
-/// 打开系统的“在后台也能改鼠标”开关（系统内部的接口，以后没有了也只是不起作用，不会出错）
 /// 没有窗框（半透明）的窗口边上那一圈调大小的细条。
 /// 系统给没窗框的窗口留的调大小边只有 3 点宽，而且 App 不是当前在用的、窗口又没钉住时不显示箭头，
 /// 一拖就被当成挪窗口。这些细条不算“按住能挪窗口”的地方，鼠标放上去先变箭头，按住拖就改大小。
@@ -1085,6 +1060,8 @@ final class ResizeHandle: NSView {
     }
 }
 
+/// 默认只有当前在用的 App 能改鼠标样子；窗口不钉住、App 在后台时，放到边上箭头也不变。
+/// 打开系统的“在后台也能改鼠标”开关（系统内部的接口，以后没有了也只是不起作用，不会出错）
 enum BackgroundCursor {
     private typealias MainConnection = @convention(c) () -> Int32
     private typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
@@ -1097,6 +1074,9 @@ enum BackgroundCursor {
     }
 }
 
+/// 判断某块屏幕现在是不是别的 App 的全屏画面。
+/// 窗口设成“在每个桌面都显示”，系统也把全屏画面当成一个桌面，所以要自己判断。
+/// 用的是系统内部记录的“当前桌面类型”（4 = 全屏）；以后系统不提供了，就当作不是全屏，窗口照常显示。
 enum FullScreenSpace {
     private typealias MainConnection = @convention(c) () -> Int32
     private typealias CopySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
@@ -1241,59 +1221,3 @@ extension NSSize: @retroactive Hashable {
 
 
 
-
-/// 看系统的两个窗口管理状态（只认系统 WindowManager 自己的窗口，程序坞弹出不会误判）：
-/// - 调度中心（三指上划）：屏幕最上面出现“桌面条”（layer 14、贴着顶、和屏幕一样宽）。
-///   置顶（.floating + .stationary）的窗口系统不会藏，这里帮它藏；桌面那一层系统自己会藏
-/// - 显示桌面（四指张开）：出现一整屏的“显示桌面”遮罩（layer 18）。这时跟点桌面空白处一样，
-///   小组件显示原来的颜色（不退后），窗口回来后再退后（FrontApp.showingDesktop）
-/// 只在需要时才看（有置顶窗口，或半透明时别的 App 在前面），每秒 8 次，很省
-final class MissionControlWatcher {
-    private let panels: () -> [NSWindow]
-    private var timer: Timer?
-    private var hidden: [NSWindow] = []
-
-    init(panels: @escaping () -> [NSWindow]) { self.panels = panels }
-
-    func update() {
-        let need = !panels().isEmpty || !hidden.isEmpty || FrontApp.shared.showingDesktop
-            || (WindowSettings.shared.translucent && FrontApp.shared.otherAppInFront)
-        if need, timer == nil {
-            let t = Timer(timeInterval: 0.125, repeats: true) { [weak self] _ in self?.tick() }
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-        } else if !need {
-            timer?.invalidate(); timer = nil
-        }
-    }
-
-    private func tick() {
-        let (mc, desk) = Self.state()
-        if FrontApp.shared.showingDesktop != desk { FrontApp.shared.showingDesktop = desk }
-        if mc {
-            for w in panels() where w.isVisible && !hidden.contains(w) {
-                w.orderOut(nil); hidden.append(w)
-            }
-        } else if !hidden.isEmpty {
-            let now = panels()      // 中途关掉的窗口不再拿出来
-            for w in hidden where now.contains(where: { $0 === w }) { w.orderFrontRegardless() }
-            hidden.removeAll()
-            update()
-        }
-    }
-
-    /// (调度中心开着, 正在显示桌面)
-    static func state() -> (Bool, Bool) {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return (false, false) }
-        let screens = NSScreen.screens.map(\.frame.size)
-        var mc = false, desk = false
-        for w in list where (w[kCGWindowOwnerName as String] as? String) == "WindowManager" {
-            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 14 || layer == 18,
-                  let b = w[kCGWindowBounds as String] as? [String: CGFloat],
-                  let width = b["Width"], let height = b["Height"], (b["Y"] ?? 1) == 0 else { continue }
-            if layer == 14, screens.contains(where: { abs($0.width - width) < 1 }) { mc = true }
-            if layer == 18, screens.contains(where: { abs($0.width - width) < 1 && abs($0.height - height) < 1 }) { desk = true }
-        }
-        return (mc, desk)
-    }
-}

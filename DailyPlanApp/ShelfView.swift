@@ -715,36 +715,3 @@ struct TimerMenu: View {
         t.start(minutes: t.customMinutes)
     }
 }
-
-/// “今天要做”最下面：暂停中的书，一行一本，能直接继续学习
-struct PausedBooksRow: View {
-    @EnvironmentObject var store: PlanStore
-    let onOpen: (Plan) -> Void
-
-    var body: some View {
-        let paused = store.plans.filter { !$0.archived && store.isPaused($0) }
-        if !paused.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("暂停中").font(.subheadline).foregroundStyle(.secondary)
-                ForEach(paused) { p in
-                    HStack(spacing: 6) {
-                        Image(systemName: "pause.circle").foregroundStyle(.secondary)
-                        Button { onOpen(p) } label: {
-                            (Text(p.name).font(.subheadline)
-                             + Text(store.pausedDay(p).map { " · 停在 Day \($0.day)" } ?? "").font(.subheadline).foregroundColor(.secondary))
-                                .lineLimit(1)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Button("继续学习") { store.resume(p.id) }
-                            .font(.subheadline).buttonStyle(.borderless)
-                            .help("停着的那天挪到今天，后面的往后顺延")
-                    }
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .widgetCard(Color.primary.opacity(0.03))
-        }
-    }
-}

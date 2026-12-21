@@ -77,9 +77,6 @@ final class DailyNoteStore: ObservableObject, NoteBacking {
         save()
     }
 
-    /// 写过东西的日期（从新到旧）
-    var datesWithNotes: [String] { notes.keys.sorted(by: >) }
-
     // MARK: - 第二天询问：上一张便签里没打勾的待办
 
     /// 今天之前最近一张便签里还没打勾的待办；今天已经问过就不再问

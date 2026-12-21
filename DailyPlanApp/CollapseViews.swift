@@ -276,8 +276,6 @@ struct CollapseButton: View {
 final class FrontApp: ObservableObject {
     static let shared = FrontApp()
     @Published private(set) var otherAppInFront = false
-    /// 正在“显示桌面”（四指张开）：跟点桌面空白处一样，小组件不退后（MissionControlWatcher 设）
-    @Published var showingDesktop = false
     private init() {
         update(NSWorkspace.shared.frontmostApplication)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
@@ -305,7 +303,7 @@ struct RecedeEffect: ViewModifier {
         // 小组件样式：单色 = 一直退后；全彩 = 一直不退后；自动 = 在用别的 App、鼠标也不在窗口上时退后
         let style = settings.resolvedWidgetColorStyle
         let receded = settings.translucent
-            && (style == 2 || (style == 1 && front.otherAppInFront && !front.showingDesktop && !hovering))
+            && (style == 2 || (style == 1 && front.otherAppInFront && !hovering))
         content
             .environment(\.widgetReceded, receded)
             // 退后 = 去饱和（文字本来就是不透明灰阶，见 WidgetInk），不再整体调暗：规范里不用整体效果去模拟退后

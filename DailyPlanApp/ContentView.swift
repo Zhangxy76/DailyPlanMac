@@ -131,19 +131,6 @@ struct BookWindowView: View {
     }
 }
 
-struct PinButton: View {
-    @EnvironmentObject var settings: WindowSettings
-    var body: some View {
-        Toggle(isOn: $settings.pinned) {
-            Image(systemName: settings.pinned ? "pin.fill" : "pin.slash")
-        }
-        .toggleStyle(.button)
-        .disabled(settings.desktopMode)
-        .help(settings.desktopMode ? "桌面模式下不能钉住，右键菜单栏图标关掉桌面模式"
-              : settings.pinned ? "已钉住：一直在最前面。点一下取消钉住" : "未钉住：普通窗口。点一下钉住")
-    }
-}
-
 // MARK: - 书里的顶部：< 书架 + 书名 + Day X / N · 日期 + 进度 + 钉住
 
 struct BookHeader: View {
