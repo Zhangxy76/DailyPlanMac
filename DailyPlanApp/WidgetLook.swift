@@ -5,11 +5,9 @@ import AppKit
 
 /// 一个窗口的底色。只画在最底下一层（像小组件的 containerBackground），内容层不画底色。
 /// 背景统一、不给调：半透明时就是“像系统小组件的玻璃”，只有设置里的“半透明”开关。
-/// 按规范 2.6：浅色外观（白天）用浅色底配深色字，深色外观（晚上）用深色底配浅色字
+/// 半透明时和 WordNote 一样：白天（浅色外观）几乎不铺底、透亮；晚上（深色外观）铺一层深色、暗透；字一直是浅色
 struct Backdrop {
-    /// 不透明（有窗框）时铺在内容下面的材质（系统材质，自己跟着浅深变）
-    let opaqueFill: Material
-    /// 半透明时玻璃下面那层：白天的浅色底、晚上的深色底
+    /// 半透明时玻璃下面那层：白天只有一点点白、晚上的深色底
     let lightTint: NSColor
     let darkTint: NSColor
     /// 自己定模糊程度时，底色至少要有这么一点（系统只模糊有颜色的地方）
@@ -18,18 +16,15 @@ struct Backdrop {
     let blurRadius: Int32
 
     /// 计划书（主窗口、每本书的单独窗口）
-    static let plan = Backdrop(opaqueFill: .regularMaterial,
-                               lightTint: NSColor(white: 0.98, alpha: 0.55),
+    static let plan = Backdrop(lightTint: NSColor(white: 1, alpha: 0.04),
                                darkTint: NSColor(white: 0.08, alpha: 0.35),
                                minAlpha: 0.02, blurRadius: 10)
     /// 便签（Today、便签）
-    static let note = Backdrop(opaqueFill: .regularMaterial,
-                               lightTint: NSColor(white: 0.98, alpha: 0.55),
+    static let note = Backdrop(lightTint: NSColor(white: 1, alpha: 0.04),
                                darkTint: NSColor(white: 0.08, alpha: 0.35),
                                minAlpha: 0.02, blurRadius: 10)
 
-    /// 半透明时的底色。和 WordNote 一样：退后（vibrant / 单色）时底色照样留着，只去掉颜色（见 RecedeEffect），
-    /// 不然整块透明、太透看不清
+    /// 半透明时的底色。和 WordNote 一样：退后（vibrant / 单色）时底色照样留着，只去掉颜色（见 RecedeEffect）
     func tint(dark: Bool, receded: Bool) -> NSColor {
         dark ? darkTint : lightTint
     }
@@ -48,12 +43,11 @@ extension EnvironmentValues {
     }
 }
 
-/// 窗口底色：半透明时交给最底层的玻璃（透出桌面），不透明时铺这个窗口自己的材质
+/// 窗口底色：半透明时交给最底层的玻璃（透出桌面），不透明时铺系统的窗口底色
 struct WindowBackground: View {
     @EnvironmentObject var settings: WindowSettings
-    @Environment(\.backdrop) private var backdrop
     var body: some View {
-        if settings.translucent { Color.clear } else { Rectangle().fill(backdrop.opaqueFill) }
+        if settings.translucent { Color.clear } else { Color(nsColor: .windowBackgroundColor) }
     }
 }
 
@@ -96,15 +90,17 @@ extension EnvironmentValues {
 /// - 半透明时文字用不透明的灰阶（主要白、次要浅灰、再次要深灰），不用“白色 + 透明度”
 struct WidgetContainer: ViewModifier {
     @EnvironmentObject var settings: WindowSettings
+    @Environment(\.widgetReceded) private var receded
 
     func body(content: Content) -> some View {
+        let ink = WidgetInk(receded: receded)
         GeometryReader { geo in
             let styled = content
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                 .environment(\.panelFamily, PanelFamily(geo.size))
                 .containerShape(RoundedRectangle(cornerRadius: WidgetSize.cornerRadius, style: .continuous))
             if settings.translucent {
-                styled.foregroundStyle(WidgetInk.primary, WidgetInk.secondary, WidgetInk.tertiary)
+                styled.foregroundStyle(ink.primary, ink.secondary, ink.tertiary)
             } else {
                 styled
             }
@@ -112,17 +108,12 @@ struct WidgetContainer: ViewModifier {
     }
 }
 
-/// 半透明时的文字灰阶（不透明）：白天浅色底上用深灰，晚上深色底上用浅灰（规范 2.6：深色时前景更亮）
-enum WidgetInk {
-    static let primary = ink(light: 0.10, dark: 0.90)
-    static let secondary = ink(light: 0.36, dark: 0.74)
-    static let tertiary = ink(light: 0.52, dark: 0.58)
-
-    private static func ink(light: CGFloat, dark: CGFloat) -> Color {
-        Color(nsColor: NSColor(name: nil) { ap in
-            NSColor(white: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light, alpha: 1)
-        })
-    }
+/// 半透明时的文字灰阶（不透明），和 WordNote 用同一套：白天晚上都是浅色字，退后时暗一点点
+struct WidgetInk {
+    var receded = false
+    var primary: Color { Color(white: receded ? 0.90 : 0.97) }
+    var secondary: Color { Color(white: receded ? 0.82 : 0.84) }
+    var tertiary: Color { Color(white: receded ? 0.60 : 0.64) }
 }
 
 extension View {

@@ -57,7 +57,7 @@ struct ContentView: View {
                 BookPages(plan: plan, page: $page, standalone: false, home: home)
             }
         }
-        .padding(.top, settings.translucent ? 16 : 6)     // 无边框时没有标题栏，顶部多留点，避开大圆角
+        .padding(.top, 16)     // 没有标题栏，顶部多留点，避开大圆角
         .background {
             Button("") { NSApp.terminate(nil) }.keyboardShortcut("q").hidden()
         }
@@ -125,7 +125,7 @@ struct BookWindowView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.top, settings.translucent ? 16 : 6)     // 无边框时没有标题栏，顶部多留点，避开大圆角
+        .padding(.top, 16)     // 没有标题栏，顶部多留点，避开大圆角
         .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)
         .background(WindowBackground())
     }

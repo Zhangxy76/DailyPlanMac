@@ -52,7 +52,6 @@ final class PanelState: ObservableObject {
         guard let p = panel, UserDefaults.standard.string(forKey: key) != nil else { return }
         collapsed = true
         shape = wantedStyle
-        Self.setTrafficLights(p, hidden: true)
         onShapeChange?()
         // 记住的位置已经是缩小后的样子时就别再挪
         let f = p.frame
@@ -63,13 +62,6 @@ final class PanelState: ObservableObject {
     }
 
     func toggle() { collapsed ? expand() : collapse() }
-
-    /// 缩小成一条时不显示左上角红黄绿三个按钮（不透明模式），就是干净的一条
-    static func setTrafficLights(_ p: NSWindow, hidden: Bool) {
-        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            p.standardWindowButton(b)?.isHidden = hidden
-        }
-    }
 
     /// 缩小后的窗口位置。
     /// 一条：上边、左右不动，往上收。小圆：放在原来窗口的右上角（缩小按钮那里）。
@@ -112,7 +104,6 @@ final class PanelState: ObservableObject {
         let f = p.frame
         collapsed = true
         shape = wantedStyle
-        Self.setTrafficLights(p, hidden: true)
         p.minSize = .zero
         p.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         if shape == .circle {
@@ -157,7 +148,6 @@ final class PanelState: ObservableObject {
             if f.minX < v.minX { f.origin.x = v.minX }
         }
         collapsed = false
-        Self.setTrafficLights(p, hidden: WindowSettings.shared.translucent)
         if wasCircle {
             onShapeChange?()                  // 先换回原来的窗框
             p.setFrame(f, display: true)
@@ -194,7 +184,7 @@ struct CollapsibleRoot<Content: View>: View {
         // 缩小时窗口只有一条高：从顶上对齐，藏起来的内容超出的部分剪掉（不然会把这一条挤出窗口）
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .clipped()
-        // 这一条从窗口最顶上开始（不透明时也盖住标题栏那块，不然会被挤到下面看不见）
+        // 这一条从窗口最顶上开始
         .overlay(alignment: .top) {
             if state.isCircle {
                 CollapsedCircle(state: state).ignoresSafeArea()

@@ -6,7 +6,7 @@ struct DailyNoteWindowView: View {
     @EnvironmentObject var settings: WindowSettings
     var body: some View {
         DailyNoteView(onClose: { AppDelegate.shared.closeNoteWindow() })
-            .padding(.top, settings.translucent ? 12 : 0)     // 无边框时顶部多留点，避开大圆角
+            .padding(.top, 12)     // 没有标题栏，顶部多留点，避开大圆角
             .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)   // 不写死：最小就是小号小组件
             .background(WindowBackground())
     }
@@ -61,7 +61,7 @@ struct RegularNoteWindowView: View {
     @EnvironmentObject var settings: WindowSettings
     var body: some View {
         RegularNoteView(onClose: { AppDelegate.shared.closeRegularNoteWindow() })
-            .padding(.top, settings.translucent ? 12 : 0)     // 无边框时顶部多留点，避开大圆角
+            .padding(.top, 12)     // 没有标题栏，顶部多留点，避开大圆角
             .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)
             .background(WindowBackground())
     }
