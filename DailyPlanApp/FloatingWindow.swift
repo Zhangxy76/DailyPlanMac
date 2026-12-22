@@ -126,6 +126,8 @@ enum LoginItem {
 
 /// 能接收键盘输入的浮动面板
 final class PlanPanel: NSPanel {
+    /// 现在正压着别的 App 的窗口（见 AppDelegate.checkOverApps）
+    var overApps = false
     /// 这个窗口用哪套底色（计划书 / 便签，见 WidgetLook.swift）
     var backdrop = Backdrop.plan
     override var canBecomeKey: Bool { true }
@@ -269,25 +271,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var dayTimer: Timer?
     /// 因为别的 App 全屏而临时藏起来的窗口（退出全屏后再放回来；你自己关掉的不在这里，不会被放回来）
     private var hiddenForFullScreen = Set<ObjectIdentifier>()
-    /// 桌面、置顶的窗口平时 .stationary（四指时固定不动）；三指上划时临时交给系统管，跟普通 App 窗口一起动
+    /// 所有窗口（桌面 / 置顶 / 普通）平时 .stationary（四指时固定不动）；三指上划时临时交给系统管，跟普通 App 窗口一起动
     private lazy var missionControl = MissionControlWatcher(
         needed: { [weak self] in
             guard let self else { return false }
-            return self.allPanels.contains { self.modeOf($0) != .normal }
+            return !self.allPanels.isEmpty
         },
         changed: { [weak self] in
             guard let self else { return }
             self.allPanels.forEach(self.applyBehavior)
         })
+    private var overAppsTimer: Timer?
+    /// 置顶 / 普通的半透明窗口：下面真的压着别的 App 的窗口时底色加深，挪开了就恢复通透。
+    /// 系统没有“下面有没有窗口”的通知，所以有这种窗口时每秒看 5 次
+    private func watchOverApps() {
+        let need = WindowSettings.shared.translucent && allPanels.contains { modeOf($0) != .desktop }
+        if need, overAppsTimer == nil {
+            let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.checkOverApps() }
+            RunLoop.main.add(t, forMode: .common)
+            overAppsTimer = t
+        } else if !need {
+            overAppsTimer?.invalidate(); overAppsTimer = nil
+        }
+        checkOverApps()
+    }
+    private func checkOverApps() {
+        let watched = allPanels.filter { WindowSettings.shared.translucent && modeOf($0) != .desktop && $0.isVisible }
+        var found: Set<Int> = []
+        if !watched.isEmpty {
+            guard let covering = WindowsBelow.panelsOverOtherApps(watched.map(\.windowNumber)) else { return }  // 调度中心里先不变
+            found = covering
+        }
+        for p in allPanels {
+            let over = found.contains(p.windowNumber)
+            if p.overApps != over { p.overApps = over; applyLook(to: p) }
+        }
+    }
     /// 三指 / 四指时系统怎么对待这个窗口。
-    /// - 四指（显示桌面）：桌面、置顶用 .stationary，固定在原地，App 什么都不做
+    /// - 四指（显示桌面）：三种显示方式都用 .stationary，固定在原地，App 什么都不做
     /// - 三指（调度中心）：手势期间换成 .managed，由系统像普通 App 窗口一样带着动，App 不加动画
     private func applyBehavior(to p: PlanPanel) {
         // .fullScreenNone：别的 App 全屏时不进全屏画面，免得闪一帧才被 spaceChanged 藏掉
         var b: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
-        let mode = modeOf(p)
-        if mode != .normal { b.insert(missionControl.active ? .managed : .stationary) }
-        if mode == .desktop { b.insert(.ignoresCycle) }
+        b.insert(missionControl.active ? .managed : .stationary)
+        if modeOf(p) == .desktop { b.insert(.ignoresCycle) }
         if p.collectionBehavior != b { p.collectionBehavior = b }
     }
     private func modeOf(_ p: PlanPanel) -> WindowMode {
@@ -593,7 +620,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applyMode() {
-        for p in allPanels { p.collapseState?.restyle(); applyMode(to: p); applyLook(to: p) }
+        for p in allPanels { p.collapseState?.restyle(); applyMode(to: p) }
         rebuildMenu()
     }
 
@@ -635,6 +662,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func applyLook(to p: PlanPanel) {
         let on = WindowSettings.shared.translucent
+        /// 正压着别的 App 的窗口（置顶 / 普通才会）：半透明时底色加深、加阴影和细边；没压着就是小组件的通透
+        let overApps = on && p.overApps
+        /// 系统现在是不是深色外观
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let circle = p.collapseState?.isCircle == true
         p.isMovableByWindowBackground = true
         // 缩小时把调大小的细条藏起来：藏 / 显示会让系统重新算“哪里按住能挪窗口”。
@@ -643,8 +674,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for v in p.contentView?.subviews ?? [] where v is ResizeHandle { v.isHidden = collapsedNow }
         // 缩成一条时圆角不能超过一半高度，不然两头会变尖
         let radius: CGFloat = circle ? PanelState.circleSize / 2 : collapsedNow ? PanelState.barHeight / 2 : WidgetSize.cornerRadius
-        // 半透明（小组件样式）时不要投影：系统桌面小组件没有投影，有投影会沿着圆角画出一圈硬的深色细边
-        p.hasShadow = !on
+        // 贴在桌面的半透明窗口不要投影：系统桌面小组件没有投影，有投影会沿着圆角画出一圈硬的深色细边
+        p.hasShadow = !on || overApps
         // 小组件样式：只有点到输入框才接收键盘；点按钮、打勾、拖动都不会变成当前窗口，玻璃保持小组件的样子
         p.becomesKeyOnlyIfNeeded = on
         if on, p.isKeyWindow { p.resignKey() }
@@ -652,19 +683,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.contentView?.wantsLayer = true
-        p.contentView?.layer?.cornerCurve = .continuous
-        p.contentView?.layer?.cornerRadius = on || circle ? 0 : radius
+        p.contentView?.layer?.cornerCurve = circle ? .circular : .continuous
+        p.contentView?.layer?.cornerRadius = overApps || (!on && !circle) ? radius : 0
         p.contentView?.layer?.masksToBounds = !on && !circle
-        // 半透明：和 WordNote 一样白天晚上都用浅色字；不透明：跟着系统浅色 / 深色
-        p.appearance = on ? NSAppearance(named: .darkAqua) : nil
+        p.contentView?.layer?.borderWidth = overApps ? 0.5 : 0
+        p.contentView?.layer?.borderColor = (dark ? NSColor(white: 1, alpha: 0.22) : NSColor(white: 0, alpha: 0.16)).cgColor
+        // 桌面上的半透明：和 WordNote 一样白天晚上都用浅色字；其他（底色够实）：跟着系统浅色 / 深色
+        p.appearance = on && !overApps ? NSAppearance(named: .darkAqua) : nil
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
             glass.isHidden = !on
-            // 白天（系统浅色）几乎不加底色、透亮，晚上（系统深色）加一层深色变暗透
-            let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            // 桌面模式：白天几乎不加底色、透亮，晚上加一层深色变暗透；盖在别的 App 上时加深
             // 底色按这个窗口自己的那套（计划书 / 便签分开，见 WidgetLook.swift）；
             // 不用时“退后”（见 RecedeEffect）：底色照样留着
-            let receded = p.collapseState?.receded == true
-            let tint = p.backdrop.tint(dark: dark, receded: receded)
+            let tint = p.backdrop.tint(dark: dark, overApps: overApps)
             p.shapeRadius = radius
             p.refreshShape()
             let ownBlur: Bool = {
@@ -714,8 +745,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // 不带 fullScreenAuxiliary。光这样还不够：在每个桌面都显示的窗口仍会出现在全屏画面上，所以另外在 spaceChanged 里全屏时藏起来
         applyBehavior(to: panel)
+        applyLook(to: panel)
         if panel.isVisible { panel.orderFrontRegardless() }
         missionControl.update()
+        watchOverApps()
     }
 
 
@@ -1228,7 +1261,7 @@ extension NSSize: @retroactive Hashable {
 /// 三指一开始就临时换成 .managed，由系统带着窗口动，结束后再换回来。
 /// 标志是顶部的桌面条（WindowManager 的 layer 14 窗口）：手指刚开始上划就出现，划一半缩回去或退出后消失；
 /// 四指（显示桌面）时没有它，所以四指时什么都不会变。
-/// 只在有桌面 / 置顶窗口时才看，每秒 40 次。
+/// 每秒看 40 次。
 final class MissionControlWatcher {
     private(set) var active = false
     private let needed: () -> Bool
@@ -1267,5 +1300,37 @@ final class MissionControlWatcher {
             if owner == "WindowManager" || owner == "窗口管理器" { return true }
         }
         return false
+    }
+}
+
+/// 看我们的窗口下面有没有压着别的 App 的窗口
+enum WindowsBelow {
+    /// 返回正压着别的 App 窗口的那些（窗口编号）。调度中心开着时窗口都缩小挪位了，返回 nil
+    static func panelsOverOtherApps(_ panels: [Int]) -> Set<Int>? {
+        // 从前到后排好的：排在后面的就是在下面的
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as NSArray? else { return [] }
+        let me = Int(ProcessInfo.processInfo.processIdentifier)
+        var above: [(id: Int, rect: CGRect)] = []
+        var result = Set<Int>()
+        for case let w as NSDictionary in list {
+            func int(_ k: CFString) -> Int { (w.object(forKey: k) as? NSNumber)?.intValue ?? 0 }
+            let layer = int(kCGWindowLayer), owner = w.object(forKey: kCGWindowOwnerName) as? String
+            if layer == 14 || layer == 19, owner == "WindowManager" || owner == "窗口管理器" { return nil }
+            let mine = int(kCGWindowOwnerPID) == me
+            // 别的 App 的普通窗口、浮动窗口；菜单栏、程序坞、桌面小组件不算
+            guard mine || (0...8).contains(layer),
+                  let b = w.object(forKey: kCGWindowBounds) as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+            if mine {
+                let id = int(kCGWindowNumber)
+                if panels.contains(id) { above.append((id, rect)) }
+            } else if ((w.object(forKey: kCGWindowAlpha) as? NSNumber)?.doubleValue ?? 1) > 0.05 {
+                for a in above {
+                    let o = a.rect.intersection(rect)
+                    if o.width > 6, o.height > 6 { result.insert(a.id) }   // 只碰到一点边不算
+                }
+            }
+        }
+        return result
     }
 }

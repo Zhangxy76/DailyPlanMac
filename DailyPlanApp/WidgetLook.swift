@@ -5,11 +5,15 @@ import AppKit
 
 /// 一个窗口的底色。只画在最底下一层（像小组件的 containerBackground），内容层不画底色。
 /// 背景统一、不给调：半透明时就是“像系统小组件的玻璃”，只有设置里的“半透明”开关。
-/// 半透明时和 WordNote 一样：白天（浅色外观）几乎不铺底、透亮；晚上（深色外观）铺一层深色、暗透；字一直是浅色
+/// 半透明时和 WordNote 一样：白天（浅色外观）几乎不铺底、透亮；晚上（深色外观）铺一层深色、暗透；字一直是浅色。
+/// 置顶 / 普通的窗口正压着别的 App 的窗口时：底色自动加深（over*），白天浅底深字、晚上深底浅字；没压着就恢复通透
 struct Backdrop {
     /// 半透明时玻璃下面那层：白天只有一点点白、晚上的深色底
     let lightTint: NSColor
     let darkTint: NSColor
+    /// 正压着别的 App 的窗口时的底色：深很多，后面的内容不会干扰看字
+    let overLightTint = NSColor(white: 0.98, alpha: 0.88)
+    let overDarkTint = NSColor(white: 0.08, alpha: 0.78)
     /// 自己定模糊程度时，底色至少要有这么一点（系统只模糊有颜色的地方）
     let minAlpha: CGFloat
     /// 背后模糊的半径（和系统桌面小组件差不多）
@@ -25,8 +29,9 @@ struct Backdrop {
                                minAlpha: 0.02, blurRadius: 10)
 
     /// 半透明时的底色。和 WordNote 一样：退后（vibrant / 单色）时底色照样留着，只去掉颜色（见 RecedeEffect）
-    func tint(dark: Bool, receded: Bool) -> NSColor {
-        dark ? darkTint : lightTint
+    func tint(dark: Bool, overApps: Bool) -> NSColor {
+        if overApps { return dark ? overDarkTint : overLightTint }
+        return dark ? darkTint : lightTint
     }
 
     /// 自己定模糊程度时，铺在玻璃下面的那层
@@ -108,12 +113,20 @@ struct WidgetContainer: ViewModifier {
     }
 }
 
-/// 半透明时的文字灰阶（不透明），和 WordNote 用同一套：白天晚上都是浅色字，退后时暗一点点
+/// 半透明时的文字灰阶（不透明），跟着窗口外观走（见 applyLook）：
+/// - 深色外观（通透时一直是；加深时是晚上）：浅色字，和 WordNote 用同一套，退后时暗一点点
+/// - 浅色外观（白天加深时，浅色底）：深色字
 struct WidgetInk {
     var receded = false
-    var primary: Color { Color(white: receded ? 0.90 : 0.97) }
-    var secondary: Color { Color(white: receded ? 0.82 : 0.84) }
-    var tertiary: Color { Color(white: receded ? 0.60 : 0.64) }
+    var primary: Color { ink(light: 0.10, dark: receded ? 0.90 : 0.97) }
+    var secondary: Color { ink(light: 0.36, dark: receded ? 0.82 : 0.84) }
+    var tertiary: Color { ink(light: 0.46, dark: receded ? 0.60 : 0.64) }
+
+    private func ink(light: CGFloat, dark: CGFloat) -> Color {
+        Color(nsColor: NSColor(name: nil) { ap in
+            NSColor(white: ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light, alpha: 1)
+        })
+    }
 }
 
 extension View {
