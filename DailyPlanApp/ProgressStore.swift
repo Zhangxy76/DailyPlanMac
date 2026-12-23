@@ -190,6 +190,7 @@ final class PlanStore: ObservableObject {
     func refreshToday() {
         let t = DateUtil.today()
         if t != today {
+            NoteTextView.flushAll()
             today = t
             syncAllToday()
         }

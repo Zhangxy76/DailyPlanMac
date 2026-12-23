@@ -215,7 +215,9 @@ struct WrongBookView: View {
 
 enum ReviewNotifier {
     static func requestPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            if granted { DispatchQueue.main.async { notifyIfNeeded(PlanStore.shared) } }
+        }
     }
 
     /// 每天最多提醒一次，只有用户自己在设置里打开了才发

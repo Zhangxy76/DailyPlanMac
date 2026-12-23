@@ -14,26 +14,29 @@ struct DailyNoteWindowView: View {
 
 struct DailyNoteView: View {
     var onClose: (() -> Void)? = nil
-    @EnvironmentObject var plans: PlanStore
+    @State private var today = PlanStore.shared.today
     @ObservedObject private var notes = DailyNoteStore.shared
     @StateObject private var editor = NoteEditorController()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            if let c = notes.pendingCarryOver(today: plans.today) {
-                CarryOverCard(from: c.date, items: c.items, today: plans.today)
+            if let c = notes.pendingCarryOver(today: today) {
+                CarryOverCard(from: c.date, items: c.items, today: today)
             }
             FormatBar(editor: editor)
-            NoteEditor(controller: editor, date: plans.today)
+            NoteEditor(controller: editor, date: today)
                 .frame(maxHeight: .infinity)
                 .padding(6)
                 .widgetCard(Color.primary.opacity(0.04))
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear { notes.prune(today: plans.today) }
-        .onChange(of: plans.today) { _, t in notes.prune(today: t) }      // 过了零点换成新的一张
+        .onReceive(PlanStore.shared.$today.removeDuplicates()) { date in
+            if today != date { today = date }
+        }
+        .onAppear { notes.prune(today: today) }
+        .onChange(of: today) { _, t in notes.prune(today: t) }      // 过了零点换成新的一张
     }
 
     private var header: some View {
@@ -152,10 +155,10 @@ struct CarryOverCard: View {
             }
             HStack {
                 Button("继续") {
-                    DailyNoteStore.shared.carryOver(items.indices.filter { picked.contains($0) }.map { items[$0] }, to: today)
+                    NoteTextView.flushAll(); DailyNoteStore.shared.carryOver(items.indices.filter { picked.contains($0) }.map { items[$0] }, to: today)
                 }
                 .disabled(picked.isEmpty)
-                Button("不管了") { DailyNoteStore.shared.carryOver([], to: today) }
+                Button("不管了") { NoteTextView.flushAll(); DailyNoteStore.shared.carryOver([], to: today) }
                 Spacer()
             }
             .controlSize(.small)
@@ -218,7 +221,8 @@ final class NoteEditorController: ObservableObject {
 }
 
 struct NoteEditor: NSViewRepresentable {
-    @ObservedObject var controller: NoteEditorController
+    // 仅工具栏订阅格式变化，编辑器只使用控制器引用。
+    let controller: NoteEditorController
     let date: String
     /// 内容存在哪：Today（按日期），便签（一张）
     var backing: NoteBacking = DailyNoteStore.shared
@@ -236,17 +240,28 @@ struct NoteEditor: NSViewRepresentable {
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
         tv.setup()
-        tv.onChange = { [weak tv] in
+        tv.persist = { [weak tv, backing] in
             guard let tv, let d = tv.date else { return }
             backing.set(d, tv.markdown())
         }
-        tv.onKindChange = { k in
-            DispatchQueue.main.async { if controller.currentKind != k { controller.currentKind = k } }
+        tv.onKindChange = { [weak controller] k in
+            DispatchQueue.main.async { if let controller, controller.currentKind != k { controller.currentKind = k } }
         }
         scroll.documentView = tv
         controller.textView = tv
         tv.load(backing.note(date), date: date, version: backing.version)
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: ()) {
+        guard let tv = scroll.documentView as? NoteTextView else { return }
+        tv.stopTracking()
+        tv.flush()
+        tv.delegate = nil
+        tv.textStorage?.delegate = nil
+        tv.onKindChange = nil
+        tv.persist = nil
+        scroll.documentView = nil
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -267,7 +282,45 @@ final class NoteTextView: NSTextView {
 
     var date: String?
     var version = 0                 // 载入时便签的版本；外面改了（带到今天）就重新载入
-    var onChange: (() -> Void)?
+    var persist: (() -> Void)?
+    // 仅活跃编辑器有一次性保存任务。所有访问都在 AppKit 主线程。
+    private static let editors = NSHashTable<NoteTextView>.weakObjects()
+    private var saveTimer: Timer?
+    private var deadline: TimeInterval = 0
+
+    static func flushAll(in window: NSWindow? = nil) {
+        for editor in editors.allObjects where window == nil || editor.window === window {
+            editor.flush()
+        }
+    }
+
+    func scheduleSave() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let timer = saveTimer {
+            timer.fireDate = Date(timeIntervalSinceNow: max(0, min(0.5, deadline - now)))
+            return
+        }
+        deadline = now + 3
+        let timer = Timer(timeInterval: 0.5, repeats: false) { [weak self] _ in self?.flush() }
+        timer.fireDate = Date(timeIntervalSinceNow: 0.5)
+        saveTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func flush() {
+        guard let timer = saveTimer else { return }
+        timer.invalidate()
+        saveTimer = nil
+        persist?()
+    }
+
+    func textDidEndEditing(_ notification: Notification) { flush() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { flush() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     var onKindChange: ((NoteLineKind) -> Void)?
     private var restyling = false
     private var internalEdit = false      // 自己改文字时，不触发“文字变了”的处理
@@ -282,6 +335,8 @@ final class NoteTextView: NSTextView {
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
+        Self.editors.add(self)
+        textStorage?.delegate = self
         delegate = self
         typingAttributes = Self.attrs(for: .body, prefix: false)
     }
@@ -289,6 +344,8 @@ final class NoteTextView: NSTextView {
     // MARK: 载入 / 导出
 
     func load(_ md: String, date: String, version: Int) {
+        flush()
+        dirty = nil
         self.date = date
         self.version = version
         let out = NSMutableAttributedString()
@@ -317,10 +374,11 @@ final class NoteTextView: NSTextView {
 
     struct Para { var range: NSRange; var line: NoteFormat.Line }   // range 不含换行
 
-    func paragraphs() -> [Para] {
+    func paragraphs(in range: NSRange? = nil) -> [Para] {
         let ns = string as NSString
         var out: [Para] = []
-        var loc = 0
+        var loc = range?.location ?? 0
+        let end = range.map(NSMaxRange) ?? ns.length
         repeat {
             let full = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             var r = full
@@ -329,9 +387,9 @@ final class NoteTextView: NSTextView {
             let isTitle = r.length > 0 && (textStorage?.attribute(Self.titleKey, at: r.location, effectiveRange: nil) as? Bool) == true
             out.append(Para(range: r, line: NoteFormat.parse(displayLine: text, isTitle: isTitle)))
             loc = NSMaxRange(full)
-        } while loc < ns.length
+        } while loc < end
         // 最后是换行结尾的话，后面还有一个空行
-        if ns.length > 0, ns.character(at: ns.length - 1) == 10 {
+        if end == ns.length, ns.length > 0, ns.character(at: ns.length - 1) == 10 {
             out.append(Para(range: NSRange(location: ns.length, length: 0), line: .init(kind: .body, text: "")))
         }
         return out
@@ -377,14 +435,46 @@ final class NoteTextView: NSTextView {
         return a
     }
 
-    /// 按每一行的格式重新上样式；编号重新编
+    private var dirty: NSRange?
+
+    private func paragraph(at offset: Int) -> Para {
+        let ns = string as NSString
+        let location = min(offset, ns.length)
+        return paragraphs(in: ns.paragraphRange(for: NSRange(location: location, length: 0)))[0]
+    }
+
+    // 修改可能拆开或合并编号列表，向两端只扩到连续编号的边界。
+    private func affectedRange(_ change: NSRange) -> NSRange {
+        let ns = string as NSString
+        var start = paragraph(at: change.location).range.location
+        var end = NSMaxRange(paragraph(at: NSMaxRange(change)).range)
+        while start > 0 {
+            let prior = paragraph(at: start - 1)
+            guard case .number = prior.line.kind, prior.range.location < start else { break }
+            start = prior.range.location
+        }
+        while end + 1 < ns.length {
+            let next = paragraph(at: end + 1)
+            guard case .number = next.line.kind, NSMaxRange(next.range) > end else { break }
+            end = NSMaxRange(next.range)
+        }
+        return NSRange(location: start, length: end - start)
+    }
+
     func restyle() {
         guard let ts = textStorage, !restyling else { return }
         restyling = true
         defer { restyling = false }
-        renumber()
+        var range = dirty.map(affectedRange)
+        dirty = nil
+        var rows = paragraphs(in: range)
+        let before = ts.length
+        if renumber(rows) {
+            if range != nil { range!.length += ts.length - before }
+            rows = paragraphs(in: range)
+        }
         ts.beginEditing()
-        for p in paragraphs() {
+        for p in rows {
             let k = p.line.kind
             let ns = string as NSString
             var full = p.range
@@ -409,8 +499,7 @@ final class NoteTextView: NSTextView {
     }
 
     /// 连着的编号行重新编 1. 2. 3.
-    private func renumber() {
-        let ps = paragraphs()
+    private func renumber(_ ps: [Para]) -> Bool {
         var n = 0
         var edits: [(NSRange, String)] = []
         for p in ps {
@@ -423,6 +512,7 @@ final class NoteTextView: NSTextView {
             } else { n = 0 }
         }
         for (r, s) in edits.reversed() { replace(r, with: s) }
+        return !edits.isEmpty
     }
 
     /// 改文字（能撤销），光标跟着挪
@@ -444,8 +534,7 @@ final class NoteTextView: NSTextView {
     }
 
     private func updateTypingAttributes() {
-        let ps = paragraphs()
-        let p = ps[paraIndex(at: selectedRange().location, in: ps)]
+        let p = paragraph(at: selectedRange().location)
         var a = Self.attrs(for: p.line.kind, prefix: false)
         if p.line.kind == .title || (p.range.length == 0 && typingAttributes[Self.titleKey] as? Bool == true) {
             a = Self.attrs(for: .title, prefix: false); a[Self.titleKey] = true
@@ -455,11 +544,17 @@ final class NoteTextView: NSTextView {
     }
 
     private func reportKind() {
-        let ps = paragraphs()
-        let p = ps[paraIndex(at: selectedRange().location, in: ps)]
+        let p = paragraph(at: selectedRange().location)
         var k = p.line.kind
         if p.range.length == 0, typingAttributes[Self.titleKey] as? Bool == true { k = .title }
-        onKindChange?(k)
+        publishKind(k)
+    }
+
+    private var lastKind: NoteLineKind?
+    private func publishKind(_ kind: NoteLineKind) {
+        guard lastKind != kind else { return }
+        lastKind = kind
+        onKindChange?(kind)
     }
 
     // MARK: 设格式（选中的几行一起改）
@@ -509,9 +604,9 @@ final class NoteTextView: NSTextView {
         if range.count == 1, after[paraIndex(at: startSel, in: after)].range.length == 0, target == .title {
             var a = Self.attrs(for: .title, prefix: false); a[Self.titleKey] = true
             typingAttributes = a
-            onKindChange?(.title)
+            publishKind(.title)
         }
-        onChange?()
+        scheduleSave()
     }
 
     // MARK: 点 ☐ 打勾
@@ -531,7 +626,7 @@ final class NoteTextView: NSTextView {
                 if lineStart, ch == "☐" || ch == "☑", rect.insetBy(dx: -4, dy: -2).contains(p) {
                     replace(NSRange(location: ci, length: 1), with: ch == "☐" ? "☑" : "☐")
                     restyle()
-                    onChange?()
+                    scheduleSave()
                     return
                 }
             }
@@ -544,20 +639,27 @@ final class NoteTextView: NSTextView {
         guard let lm = layoutManager, let tc = textContainer else { return false }
         var p = convert(event.locationInWindow, from: nil)
         p.x -= textContainerOrigin.x; p.y -= textContainerOrigin.y
-        for para in paragraphs() where para.range.length > 0 {
-            guard case .todo = para.line.kind else { continue }
-            let g = lm.glyphIndexForCharacter(at: para.range.location)
-            let r = lm.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: tc)
-            if r.insetBy(dx: -4, dy: -2).contains(p) { return true }
-        }
-        return false
+        guard lm.numberOfGlyphs > 0 else { return false }
+        let glyph = lm.glyphIndex(for: p, in: tc)
+        guard glyph < lm.numberOfGlyphs else { return false }
+        let row = paragraph(at: lm.characterIndexForGlyph(at: glyph))
+        guard case .todo = row.line.kind else { return false }
+        let g = lm.glyphIndexForCharacter(at: row.range.location)
+        let rect = lm.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: tc)
+        return rect.insetBy(dx: -4, dy: -2).contains(p)
     }
 
     // 自己加一个跟踪区域：窗口不是当前窗口时也能收到鼠标移动
     private var hoverArea: NSTrackingArea?
+    func stopTracking() {
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        hoverArea = nil
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverArea { removeTrackingArea(hoverArea) }
+        stopTracking()
+        guard window != nil else { return }
         let a = NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
                                owner: self, userInfo: nil)
         addTrackingArea(a)
@@ -574,7 +676,12 @@ final class NoteTextView: NSTextView {
     override func resetCursorRects() {
         super.resetCursorRects()
         guard let lm = layoutManager, let tc = textContainer else { return }
-        for para in paragraphs() where para.range.length > 0 {
+        let rect = visibleRect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y)
+        guard !rect.isEmpty else { return }
+        let glyphs = lm.glyphRange(forBoundingRect: rect, in: tc)
+        let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let visible = (string as NSString).paragraphRange(for: chars)
+        for para in paragraphs(in: visible) where para.range.length > 0 {
             guard case .todo = para.line.kind else { continue }
             let g = lm.glyphIndexForCharacter(at: para.range.location)
             var r = lm.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: tc).insetBy(dx: -4, dy: -2)
@@ -588,24 +695,36 @@ final class NoteTextView: NSTextView {
     }
 }
 
+extension NoteTextView: NSTextStorageDelegate {
+    func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
+                     range: NSRange, changeInLength delta: Int) {
+        guard !restyling, mask.contains(.editedCharacters) else { return }
+        // 多段粘贴、批量改格式时，旧范围尾部随字符增减移动。
+        guard let old = dirty else { dirty = range; return }
+        let lo = min(old.location, range.location)
+        let oldEnd = NSMaxRange(old)
+        let hi = max(NSMaxRange(range), oldEnd + (range.location < oldEnd ? delta : 0))
+        dirty = NSRange(location: lo, length: hi - lo)
+    }
+}
+
 extension NoteTextView: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
-        guard !restyling, !internalEdit else { return }
+        guard !restyling, !internalEdit, !hasMarkedText() else { return }
         restyle()
         window?.invalidateCursorRects(for: self)      // ☐ 的位置变了，箭头区域跟着更新
-        onChange?()
+        scheduleSave()
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard !restyling, !internalEdit else { return }
+        guard !restyling, !internalEdit, !hasMarkedText() else { return }
         updateTypingAttributes()
     }
 
     func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
-        let ps = paragraphs()
         let cur = selectedRange()
         guard cur.length == 0 else { return false }
-        let p = ps[paraIndex(at: cur.location, in: ps)]
+        let p = paragraph(at: cur.location)
         let pre = (NoteFormat.displayPrefix(p.line.kind) as NSString).length
 
         if sel == #selector(insertNewline(_:)) {
@@ -614,7 +733,7 @@ extension NoteTextView: NSTextViewDelegate {
                 // 空的列表行再按回车 → 变回正文
                 if p.line.text.isEmpty {
                     replace(p.range, with: "")
-                    restyle(); onChange?()
+                    restyle(); scheduleSave()
                     return true
                 }
                 // 下一行接着同样的格式
@@ -626,7 +745,7 @@ extension NoteTextView: NSTextViewDelegate {
                 }
                 let s = "\n" + NoteFormat.displayPrefix(next)
                 replace(NSRange(location: cur.location, length: 0), with: s)
-                restyle(); onChange?()
+                restyle(); scheduleSave()
                 return true
             case .title:
                 // 标题后面回车 → 下一行是正文
@@ -634,7 +753,7 @@ extension NoteTextView: NSTextViewDelegate {
                 let r = NSRange(location: cur.location, length: 1)
                 textStorage?.removeAttribute(Self.titleKey, range: r)
                 typingAttributes = Self.attrs(for: .body, prefix: false)
-                restyle(); onChange?()
+                restyle(); scheduleSave()
                 return true
             case .body:
                 return false
@@ -643,7 +762,7 @@ extension NoteTextView: NSTextViewDelegate {
         if sel == #selector(deleteBackward(_:)), pre > 0, cur.location == p.range.location + pre {
             // 紧跟在 ☐ • 1. 后面按删除 → 去掉格式，变回正文
             replace(NSRange(location: p.range.location, length: pre), with: "")
-            restyle(); onChange?()
+            restyle(); scheduleSave()
             return true
         }
         return false

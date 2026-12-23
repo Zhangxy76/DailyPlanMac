@@ -1,37 +1,15 @@
 import SwiftUI
 import AppKit
 
-// MARK: - 底色：计划书和便签各一套，互不影响。以后调底色只改这里
-
-/// 一个窗口的底色。只画在最底下一层（像小组件的 containerBackground），内容层不画底色。
-/// 背景统一、不给调：半透明时就是“像系统小组件的玻璃”，只有设置里的“半透明”开关。
-/// 半透明时和 WordNote 一样：白天（浅色外观）几乎不铺底、透亮；晚上（深色外观）铺一层深色、暗透；字一直是浅色。
-/// 置顶 / 普通的窗口正压着别的 App 的窗口时：底色自动加深（over*），白天浅底深字、晚上深底浅字；没压着就恢复通透
+// 计划和两种便签共用底色，只跟随系统外观。
 struct Backdrop {
-    /// 半透明时玻璃下面那层：白天只有一点点白、晚上的深色底
-    let lightTint: NSColor
-    let darkTint: NSColor
-    /// 正压着别的 App 的窗口时的底色：深很多，后面的内容不会干扰看字
-    let overLightTint = NSColor(white: 0.98, alpha: 0.88)
-    let overDarkTint = NSColor(white: 0.08, alpha: 0.78)
-    /// 自己定模糊程度时，底色至少要有这么一点（系统只模糊有颜色的地方）
-    let minAlpha: CGFloat
-    /// 背后模糊的半径（和系统桌面小组件差不多）
-    let blurRadius: Int32
+    let minAlpha: CGFloat = 0.02
+    let blurRadius: Int32 = 10
+    static let plan = Backdrop()
+    static let note = plan
 
-    /// 计划书（主窗口、每本书的单独窗口）
-    static let plan = Backdrop(lightTint: NSColor(white: 1, alpha: 0.04),
-                               darkTint: NSColor(white: 0.08, alpha: 0.35),
-                               minAlpha: 0.02, blurRadius: 10)
-    /// 便签（Today、便签）
-    static let note = Backdrop(lightTint: NSColor(white: 1, alpha: 0.04),
-                               darkTint: NSColor(white: 0.08, alpha: 0.35),
-                               minAlpha: 0.02, blurRadius: 10)
-
-    /// 半透明时的底色。和 WordNote 一样：退后（vibrant / 单色）时底色照样留着，只去掉颜色（见 RecedeEffect）
-    func tint(dark: Bool, overApps: Bool) -> NSColor {
-        if overApps { return dark ? overDarkTint : overLightTint }
-        return dark ? darkTint : lightTint
+    func tint(dark: Bool) -> NSColor {
+        dark ? NSColor(white: 0.08, alpha: 0.78) : NSColor(white: 0.98, alpha: 0.88)
     }
 
     /// 自己定模糊程度时，铺在玻璃下面的那层
