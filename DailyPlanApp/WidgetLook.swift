@@ -4,12 +4,13 @@ import AppKit
 // 计划和两种便签共用底色，只跟随系统外观。
 struct Backdrop {
     let minAlpha: CGFloat = 0.02
-    let blurRadius: Int32 = 10
+    func blurRadius(dark: Bool) -> Int32 { dark ? 10 : 8 }
     static let plan = Backdrop()
     static let note = plan
 
     func tint(dark: Bool) -> NSColor {
-        dark ? NSColor(white: 0.08, alpha: 0.78) : NSColor(white: 0.98, alpha: 0.88)
+        if dark { return NSColor(white: 0.08, alpha: 0.78) }
+        return NSColor(srgbRed: 16.0 / 255, green: 16.0 / 255, blue: 24.0 / 255, alpha: 0.22)
     }
 
     /// 自己定模糊程度时，铺在玻璃下面的那层

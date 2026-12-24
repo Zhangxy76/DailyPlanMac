@@ -662,7 +662,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.contentView?.layer?.cornerCurve = circle ? .circular : .continuous
         p.contentView?.layer?.cornerRadius = !on && !circle ? radius : 0
         p.contentView?.layer?.masksToBounds = !on && !circle
-        p.appearance = nil
+        // 半透明窗口统一用浅色文字，底色仍按系统外观区分昼夜。
+        p.appearance = on && !dark ? NSAppearance(named: .darkAqua) : nil
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
             glass.isHidden = !on
             let tint = p.backdrop.tint(dark: dark)
@@ -684,7 +685,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 tintView?.layer?.cornerRadius = radius
                 tintView?.layer?.cornerCurve = circle ? .circular : .continuous
                 tintView?.layer?.backgroundColor = p.backdrop.blurBase(tint).cgColor
-                WindowBlur.set(p, radius: p.backdrop.blurRadius)
+                WindowBlur.set(p, radius: p.backdrop.blurRadius(dark: dark))
             } else if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
                 g.tintColor = tint
                 g.cornerRadius = radius
