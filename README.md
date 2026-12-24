@@ -25,6 +25,8 @@ xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release
 
 打包好的 App 在 `build/Build/Products/Release/DailyPlan.app`。
 
+GitHub Actions 使用 macOS 26 Intel 构建机编译 Release 通用版，并检查产物同时包含 Apple Silicon（arm64）和 Intel（x86_64）架构。
+
 打开后程序坞里有蓝色的 ☑︎ 图标，点它就能把窗口叫出来；菜单栏右上角也有一个 ☑︎ 图标。不想在程序坞里看到它，可以在设置（右上角灰色小圆点）里取消“在程序坞显示”，这样它就只在菜单栏，像小组件一样在后台常驻。
 
 ## 窗口怎么用
