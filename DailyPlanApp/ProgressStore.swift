@@ -97,6 +97,7 @@ final class PlanStore: ObservableObject {
 
     func addPlan(_ plan: Plan) {
         plans.append(plan)
+        if autoPostponeDefault { mutate(plan) { $0.autoPostpone = true } }
         currentPlanID = plan.id
         savePlans()
     }
@@ -104,6 +105,10 @@ final class PlanStore: ObservableObject {
     func updatePlan(_ plan: Plan) {
         guard let i = plans.firstIndex(where: { $0.id == plan.id }) else { addPlan(plan); return }
         let old = plans[i]
+        if book(old).autoShift != nil, old.archived != plan.archived ||
+            !old.days.elementsEqual(plan.days, by: { $0.id == $1.id && $0.date == $1.date }) {
+            dismissShift(plan.id)
+        }
         plans[i] = plan
         savePlans()
         moveDayProgress(from: old, to: plan)
@@ -383,17 +388,77 @@ final class PlanStore: ObservableObject {
 
     // MARK: - 自动顺延
 
+    var autoPostponeDefault: Bool {
+        UserDefaults.standard.bool(forKey: "autoPostponeDefault")
+    }
+
+    func setAutoPostponeForAll(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "autoPostponeDefault")
+        var updated = progress
+        for p in plans where book(p).autoPostpone != on {
+            updated[p.id.uuidString, default: BookProgress()].autoPostpone = on
+        }
+        progress = updated
+        saveProgress()
+        if on {
+            autoPostponeAll()
+        }
+    }
+
     func setAutoPostpone(_ planID: UUID, _ on: Bool) {
         guard let p = plans.first(where: { $0.id == planID }) else { return }
         mutate(p) { $0.autoPostpone = on }
-        if on { autoPostponeAll() }
+        if on {
+            autoPostponeAll()
+        }
     }
 
-    /// 选了“自动顺延”的书：发现没打卡就直接顺延，不问（没打卡那天照样算断签）
     func autoPostponeAll() {
-        for p in plans where !p.archived && book(p).autoPostpone && !isPaused(p) {
-            if !missedDays(p).isEmpty { postponeMissed(p.id) }
+        for p in plans {
+            if let shift = book(p).autoShift, shift.date != today { dismissShift(p.id) }
+            guard !p.archived, book(p).autoPostpone, !isPaused(p) else { continue }
+            _ = postpone(p, automatic: true)
         }
+    }
+
+    func pendingShift(_ plan: Plan) -> AutoShift? {
+        guard let shift = book(plan).autoShift, shift.date == today,
+              !plan.archived, !isPaused(plan) else { return nil }
+        return shift
+    }
+
+    func dismissShift(_ id: UUID, token: UUID? = nil) {
+        guard let p = plans.first(where: { $0.id == id }),
+              let shift = book(p).autoShift, token == nil || token == shift.token else { return }
+        mutate(p) { $0.autoShift = nil }
+    }
+
+    // 只撤回当天这一次顺延。用当天最新的计划和进度，避免覆盖顺延后新增的勾选和备注。
+    @discardableResult
+    func convertShiftToCarry(_ id: UUID, token: UUID) -> Bool {
+        guard today == DateUtil.today(), let original = plans.first(where: { $0.id == id }),
+              let shift = pendingShift(original), shift.token == token,
+              original.days.contains(where: { $0.id == shift.firstID && $0.date == today }) else { return false }
+        var p = original
+        guard p.changeDate(of: shift.firstID, to: shift.originalDate, shiftFollowing: true),
+              let start = p.days.firstIndex(where: { $0.id == shift.firstID }) else { return false }
+        let missed = p.days[start...].prefix { $0.date < today }
+        guard missed.count == shift.count else { return false }
+        // 用户在顺延后手动补写了原日期的记录时，避免把两份记录挤到同一天。
+        let movedDates = Set(p.days[start...].map(\.date))
+        let shiftedDates = Set(original.days.map(\.date))
+        guard movedDates.subtracting(shiftedDates).allSatisfy({ book(p).days[$0] == nil }) else { return false }
+        updatePlan(p)
+        let t = today
+        mutate(p) { b in
+            for day in missed { b.days[day.date, default: DayProgress()].carriedTo = t }
+            b.checkins[t] = nil
+            b.hours[t] = nil
+            b.recomputeHours()
+        }
+        for day in missed where isComplete(p, day) { syncCheckin(p, day.date) }
+        syncCheckin(p, t)
+        return true
     }
 
     // MARK: - 没打卡的那天：顺延 / 加到今天
@@ -427,9 +492,16 @@ final class PlanStore: ObservableObject {
     /// 顺延：最早没做完的那天挪到今天，后面每一天跟着往后挪；已经打的勾跟着走。没打卡照样算断签
     @discardableResult
     func postponeMissed(_ planID: UUID) -> Bool {
-        guard let p = plans.first(where: { $0.id == planID }), let first = missedDays(p).first else { return false }
+        guard let p = plans.first(where: { $0.id == planID }) else { return false }
+        return postpone(p, automatic: false) != nil
+    }
+
+    private func postpone(_ p: Plan, automatic: Bool) -> AutoShift? {
+        let missed = missedDays(p)
+        guard let first = missed.first else { return nil }
         var np = p
-        guard np.changeDate(of: first.id, to: today, shiftFollowing: true) else { return false }
+        guard np.changeDate(of: first.id, to: today, shiftFollowing: true) else { return nil }
+        var shift = AutoShift(date: today, firstID: first.id, originalDate: first.date, count: missed.count)
         updatePlan(np)
         let t = today
         // 今天原来那天（可能已经打了卡）挪到明天了：今天的打卡按挪过来的这天重新算
@@ -440,7 +512,11 @@ final class PlanStore: ObservableObject {
             }
         }
         syncCheckin(np, t)
-        return true
+        if automatic {
+            shift.dotHue = Double.random(in: 0..<1)
+            mutate(np) { $0.autoShift = shift }
+        }
+        return shift
     }
 
     /// 加到今天：计划不动，这几天没做完的事显示在今天，做完算补打卡

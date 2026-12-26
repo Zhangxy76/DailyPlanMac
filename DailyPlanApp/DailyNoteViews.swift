@@ -107,13 +107,15 @@ struct NoteModeMenu: View {
         Menu {
             Picker("便签显示", selection: $settings.noteMode) { WindowModePickerItems() }
                 .pickerStyle(.inline)
+            Divider()
+            WidgetSizeMenu()
         } label: {
             Image(systemName: icon)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("便签显示（和计划窗口分开）：\(settings.noteMode.name)")
+        .help("组件大小和便签显示（和计划窗口分开）：\(settings.noteMode.name)")
     }
 
     private var icon: String {

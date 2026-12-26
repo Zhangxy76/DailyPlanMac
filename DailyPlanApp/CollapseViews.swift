@@ -129,6 +129,25 @@ final class PanelState: ObservableObject {
         onShapeChange?()
     }
 
+    func resize(to size: NSSize) {
+        guard let p = panel, !collapsed else { return }
+        let frame = expandedFrame(size: size, x: p.frame.minX, top: p.frame.maxY, panel: p)
+        guard frame != p.frame else { return }
+        p.setFrame(frame, display: true)
+        p.saveFrame(usingName: autosave)
+    }
+
+    private func expandedFrame(size: NSSize, x: CGFloat, top: CGFloat, panel p: NSWindow) -> NSRect {
+        var f = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+        if let v = (p.screen ?? NSScreen.main)?.visibleFrame {
+            if f.maxY > v.maxY { f.origin.y = v.maxY - f.height }
+            if f.minY < v.minY { f.origin.y = v.minY }
+            if f.maxX > v.maxX { f.origin.x = v.maxX - f.width }
+            if f.minX < v.minX { f.origin.x = v.minX }
+        }
+        return f
+    }
+
     func expand() {
         guard let p = panel, collapsed else { return }
         let size = savedFrame?.size ?? NSSize(width: max(p.frame.width, 320), height: 520)
@@ -140,13 +159,7 @@ final class PanelState: ObservableObject {
         let wasCircle = shape == .circle
         let x = wasCircle ? cur.maxX + 8 - size.width : cur.minX
         let top = wasCircle ? cur.maxY + 8 : cur.maxY
-        var f = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
-        if let v = (p.screen ?? NSScreen.main)?.visibleFrame {
-            if f.maxY > v.maxY { f.origin.y = v.maxY - f.height }
-            if f.minY < v.minY { f.origin.y = v.minY }
-            if f.maxX > v.maxX { f.origin.x = v.maxX - f.width }
-            if f.minX < v.minX { f.origin.x = v.minX }
-        }
+        let f = expandedFrame(size: size, x: x, top: top, panel: p)
         collapsed = false
         if wasCircle {
             onShapeChange?()                  // 先换回原来的窗框
@@ -163,6 +176,20 @@ extension EnvironmentValues {
     var panelState: PanelState? {
         get { self[PanelStateKey.self] }
         set { self[PanelStateKey.self] = newValue }
+    }
+}
+
+struct WidgetSizeMenu: View {
+    @Environment(\.panelState) private var state
+
+    var body: some View {
+        if let state, !state.collapsed {
+            Menu("组件大小") {
+                Button("小（164 × 164）") { state.resize(to: WidgetSize.small) }
+                Button("中（344 × 164）") { state.resize(to: WidgetSize.medium) }
+                Button("大（344 × 344）") { state.resize(to: WidgetSize.large) }
+            }
+        }
     }
 }
 

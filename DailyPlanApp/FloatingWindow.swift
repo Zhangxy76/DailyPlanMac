@@ -851,6 +851,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(glassItem)
         menu.addItem(.separator())
 
+        let postpone = NSMenuItem(title: "自动顺延（全部计划及新书）", action: #selector(menuPostpone), keyEquivalent: "")
+        postpone.state = PlanStore.shared.autoPostponeDefault ? .on : .off
+        menu.addItem(postpone)
         let login = NSMenuItem(title: "开机启动", action: #selector(menuLogin), keyEquivalent: "")
         login.state = LoginItem.isEnabled ? .on : .off
         menu.addItem(login)
@@ -878,6 +881,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func menuToggle() { togglePanel() }
     @objc private func menuNote() { notePanel != nil ? closeNoteWindow() : openNoteWindow() }
+    @objc private func menuPostpone() {
+        let store = PlanStore.shared
+        store.setAutoPostponeForAll(!store.autoPostponeDefault)
+    }
     @objc private func menuLogin() {
         let on = !LoginItem.isEnabled
         UserDefaults.standard.set(!on, forKey: "loginItemUserDisabled")

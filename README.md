@@ -1,340 +1,123 @@
-# 每日计划（Mac 桌面常驻 App）
+# DailyPlan · 每日计划
 
-一个窗口常驻桌面右上角，打开就知道今天学什么。只有一个主 App，没有 WidgetKit 小组件。全部本地存储，不联网、不登录。
+Turn a list into a daily study plan. Pin it to your Mac desktop, tick off today’s work, and decide what to do when life gets in the way.
 
-## 怎么运行
+**macOS 14+** · Apple Silicon & Intel · Chinese UI · Local storage · No account required
 
-需要 macOS 14 及以上、Xcode。仓库里只有源代码，不含打包好的 App，第一次要自己编译一下。
+[Install](#install) · [Try a plan](#try-a-plan) · [Window sizes](#window-sizes) · [Backups](#backups) · [MCP](#mcp)
 
-**用 Xcode 跑**：
+## Install
+
+**Have the ZIP?** Unzip it, drag `DailyPlan.app` into Applications, and open it. Click the checkmark in the menu bar to show or hide the main window.
+
+**Building from source?** [Follow the Xcode steps below](#build-from-source).
+
+## Try a plan
+
+Each study plan is a *book* on your shelf. Open **📚 → + 新书**, name your book *Street Photography*, and paste these three lines. Each line becomes one day.
+
+```text
+Photograph the same street at sunrise and sunset.
+Pick two shots that tell a story.
+Write a caption for each photo.
+```
+
+Click **生成计划**, check the dates and any yellow highlights, then click **放进书架**. You can also import `.md` and `.txt` files.
+
+Click **▶ 今天要做** to see today’s tasks across all your books. Click the text for details, tick the box to finish, or use **⊕** to add a one-off or repeating task.
+
+### 🌧️ What if it rains on Day 1?
+
+Yesterday you missed the photoshoot. Today you planned to edit. You have two options.
+
+| Choice | Today | Tomorrow |
+| --- | --- | --- |
+| Postpone · **顺延** | Take the photos | Edit them |
+| Add to today · **加到今天** | Take and edit the photos | Write the captions |
+
+Turn on **设置 → 更多 → 自动顺延** to postpone missed work automatically. This checks existing books immediately and sets the default for new ones. You can adjust each book under **⋯**.
+
+**Changed your mind?** Click the little colored dot beside the shifted lesson in **今天要做** or the book’s daily view. Choose **加到今天** to restore the schedule and catch up, or **保留顺延** to keep the new dates. The dot gets a random color once per shift and keeps it through restarts. It appears only on the day of the shift, beside the lesson.
+
+## Window sizes
+
+Open **组件大小** from the plan’s settings or a note’s pin menu. Each window remembers its size. Drag an edge or corner to fine-tune it.
+
+| Small | Medium | Large |
+| :---: | :---: | :---: |
+| 164 × 164 pt | 344 × 164 pt | 344 × 344 pt |
+
+Choose desktop (**桌面**), always on top (**置顶**), or normal (**普通**) placement. Turn on **半透明** for a glass background that follows your Mac’s appearance. Collapse a window to a bar or circle when you need space.
+
+## Daily habits
+
+- **Today** starts fresh each morning. Choose which unchecked items to bring along. Keep long-term notes in **便签**.
+- **Streaks** count on-time check-ins. Catch-up work counts toward your total. An eligible rest day protects your streak.
+- **Reviews** come back after 7 and 14 days. Flag a tricky LeetCode problem to retry in 3 days.
+- **Focus timer** runs independently of your tasks. Pick a preset or set 1–600 minutes.
+
+## Backups
+
+Quit DailyPlan and copy `~/Library/Application Support/DailyPlan/`. To restore, put your backup back in that location while the app is closed. Keep `api.json` private. It contains the local access token.
+
+<details>
+<summary>Which files hold my data?</summary>
+
+| File | Contents |
+| --- | --- |
+| `plans.json` | Schedules, book notes, and original imports |
+| `progress.json` | Check-ins, task history, reviews, and automatic shifts |
+| `dailynotes.json` | Today and pending carry-over choices |
+| `regularnote.json` | The persistent note |
+
+</details>
+
+## Build from source
+
+Use Xcode with the macOS 26 SDK or later. Open `DailyPlan.xcodeproj` and press **⌘R** to run, or build a universal Release with the same command as [GitHub Actions](.github/workflows/build.yml).
 
 ```bash
 git clone https://github.com/Zhangxy76/DailyPlanMac.git
+cd DailyPlanMac
+xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release \
+  -derivedDataPath build ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
 ```
 
-双击 `DailyPlan.xcodeproj` → 左上角选 `DailyPlan` → 按 ⌘R。
+The app is at `build/Build/Products/Release/DailyPlan.app`. CI uses `macos-26-intel` and verifies both architectures.
 
-**直接用**：按下面的“命令行打包”打出 `DailyPlan.app`，拖进“应用程序”文件夹再打开，这样开机启动最稳。
-第一次打开如果提示“无法验证开发者”：打开 系统设置 → 隐私与安全性，往下拉，点“仍要打开”。
+For Debug testing, use `-dataDir` with a fresh temporary directory and `-debugToday 2026-12-24` to simulate a date.
 
-**命令行打包**：
+## MCP
+
+<details>
+<summary>Connect an AI assistant and see all nine tools</summary>
+
+Check **设置 → 更多 → MCP**. Clients can read plans and update progress through a local service on `127.0.0.1`. Turn the switch off to block requests.
+
+For Claude Code, run this command after installing DailyPlan in Applications.
 
 ```bash
-xcodebuild -project DailyPlan.xcodeproj -scheme DailyPlan -configuration Release -derivedDataPath build build
+claude mcp add dailyplan -- /Applications/DailyPlan.app/Contents/MacOS/DailyPlan --mcp
 ```
 
-打包好的 App 在 `build/Build/Products/Release/DailyPlan.app`。
+For JSON-based clients, use this configuration.
 
-GitHub Actions 使用 macOS 26 Intel 构建机编译 Release 通用版，并检查产物同时包含 Apple Silicon（arm64）和 Intel（x86_64）架构。
-
-打开后程序坞里有蓝色的 ☑︎ 图标，点它就能把窗口叫出来；菜单栏右上角也有一个 ☑︎ 图标。不想在程序坞里看到它，可以在设置（右上角灰色小圆点）里取消“在程序坞显示”，这样它就只在菜单栏，像小组件一样在后台常驻。
-
-## 窗口怎么用
-
-| 操作 | 怎么做 |
-|---|---|
-| 显示（桌面 / 置顶 / 普通） | 右上角灰色小圆点（设置）→ 显示 → 计划 / 便签，或右键菜单栏图标 → 计划显示 / 便签显示。计划窗口和便签分开选（Today、便签一起）：**桌面** = 贴在桌面上，别的窗口会盖住它；**置顶** = 一直在最前面，切 App、切桌面空间都在；**普通** = 普通窗口，点别的 App 它会藏到后面 |
-| 半透明背景 | 在设置或菜单栏切换半透明。计划、Today 和普通便签共用同一套毛玻璃底色，半透明模式下白天为通透的深蓝灰色玻璃、夜晚为深灰黑色，均使用浅色文字。关闭半透明后恢复系统配色。拖到其他 App 上方时不再改变底色。半透明窗口不加描边和投影，只有进入输入框时才接收键盘输入。 |
-| 调度中心 / 显示桌面 | 桌面、置顶、普通模式都固定在原位。四指显示桌面时组件不动，三指上划也不额外切换窗口行为。 |
-| 在程序坞显示 | 设置 → 更多 → 在程序坞显示，或右键菜单栏图标。默认打开 |
-| 显示 / 隐藏 | 点程序坞图标显示，或者左键点菜单栏图标切换。点窗口的关闭按钮也只是藏起来，不会退出 |
-| 开机启动 | 第一次打开时自动开启。设置 → 更多 → 开机启动，或右键菜单栏图标，可以开关。也能在“系统设置 → 通用 → 登录项”里看到 |
-| 退出 | 窗口里按 ⌘Q；或者右上角灰色小圆点（设置）→ 退出每日计划；或者右键菜单栏图标 → 退出 |
-| 拖动 / 缩放 | 拖窗口空白处移动，拖边缘或四个角缩放（鼠标放到边上会变成双箭头）。半透明、不钉住、每日计划不是当前在用的 App 时也能直接拖边缘缩放。位置和大小会记住。调大小松手时离 Mac 桌面小组件尺寸（小 164×164、中 344×164、大 344×344、特大 704×344）很近，就会像磁铁一样吸过去；离得远就停在你松手的地方。移动窗口时松手即停，不再自动对齐其他窗口。四角采用 28 点连续圆角。 |
-| 不用时“退后” | 跟 Mac 桌面小组件一样（半透明时）：你在用别的 App、鼠标也不在窗口上时，内容去掉颜色变成灰阶；底色照样留着。鼠标放上来、点桌面空白处，或回到每日计划，马上恢复原来的颜色。小组件样式跟着“系统设置 → 桌面与程序坞 → 小组件样式”：单色 = 一直退后，全彩 = 一直不退后。切换时不加自己的淡入淡出，直接切换 |
-| 跟着窗口大小排版 | 按窗口大小分小 / 中 / 大 / 特大四档，不写死尺寸：一格高（小、中）时每件事只显示一行、休息那行只留主要一句，小号首页只显示书名；大、特大显示全部。里面的卡片圆角跟窗口外框同心 |
-| 底色 | 计划书和便签的底色在代码里分开定义（DailyPlanApp/WidgetLook.swift 的 Backdrop.plan / Backdrop.note），现在两边一样；以后要调哪边只改那里，另一边不受影响 |
-| 四周 | 半透明时没有投影（系统桌面小组件也没有；有投影会沿着圆角画出一圈硬的深色细边，看着不圆滑） |
-| 缩小（一条 / 小圆） | 右上角绿色的小圆点（便签是右上角的 ↘↖ 按钮）。点一下窗口收成只有一行高的一条，显示名字，钉在最前面时不挡东西；点条上的 ↖↘ 或双击这一条就放大回原来的大小，还在原来那一页。缩小的条按住哪里都能拖着走；缩着退出，下次打开还是缩着。缩小样式可以选“标签栏（一条）”或“小圆”，计划窗口和便签分开选（设置 → 缩小样式 → 计划的 / 便签的，或右键菜单栏图标）：小圆只显示图标，停在窗口右上角，按住能拖，点一下放大 |
-
-按苹果小组件的设计规范：四周边距 16pt，字不小于 11pt，里面的圆角和窗口圆角对齐。
-
-## 书架和计划书管理
-
-打开 App 先看到**书架**，很简洁：左上角两个图标，右上角三个小圆点，下面是没归档的书，每本一行（颜色圆点、书名、简介：Day 几 / 共几天 · 完成百分比，或者今天休息、已暂停、几号开始）。点一本就进到这本书；右键能“在新窗口打开”“设置简称”。
-
-- **📚 书图标**：进计划书管理（见下面）
-- **▶ 三角**：进“今天要做”，只有左上角的 ‹ 和日期，下面是今天要做的内容（见“今天要做”一节）
-- **右上角三个小圆点**（像系统窗口的红黄绿，每一页都有；鼠标放上去会显示小图标）：
-  - 灰色 = **设置**，分四组，成对的两项横排在一行：显示（计划 | 便签，点哪个就弹出桌面 / 置顶 / 普通来改）、便签（Today | 便签）、缩小样式（计划 | 便签，点开选标签栏 / 小圆）、背景（半透明）；下面是计时、更多（开机启动、在程序坞显示、MCP、提醒通知）、隐藏窗口、退出
-  - 黄色 = **今日休息**：所有在学的书今天休息；有书在休息时点它是取消休息
-  - 绿色 = **缩小**
-
-**计划书管理**（点 📚）：最上面是 **+ 新书**，下面每本书一张卡片，最底下是“已归档”。卡片上有：
-
-- 书名和状态：在学中 / 待开始 / 已完成 / 已暂停 / 已归档
-- 天数、已完成几天、开始日期、上次学到哪天、进度百分比
-
-蓝框的那本是上次打开的书。书名前的小圆点是这本书的颜色，和“今天要做”里的色条一样。
-
-**简称**：右键书卡片（或书里的 ⋯）→ 设置简称…。“今天要做”里每行前面显示简称，比如“Py：爬虫入门”；没有简称就显示“学什么”。起了简称的书，卡片上书名旁边会有个灰色小标签。
-
-| 操作 | 怎么做 |
-|---|---|
-| 进一本书 | 书架上点它那一行；或者 📚 计划书管理 → 点它的卡片；从“今天要做”把鼠标放到那本书上，点出现的书名也能进 |
-| 换书 | 点左上角的 **<** 退回去，再点另一本 |
-| 加新书 | 计划书管理里的 **+ 新书**，见下面的“导入新书” |
-| 几本书一起改 | 计划书管理右上角点 **选择**，勾几本书（或“全选”），底下一起：**暂停**、**继续学习**、**顺延**（打开 / 关闭“没打卡时自动顺延”，或把没打卡的天现在顺延）、**更多**（保底 1.5 小时版开 / 关、归档、取消归档）。点“完成”退出选择 |
-| 编辑 / 导出 / 归档 / 删除 | 右键卡片，或者进书后点右上角的 ⋯。删除前会先确认；暂时不学的书可以归档，归档的书收在计划书管理底部的“已归档”里，点开还能看 |
-
-### 今日休息
-
-“今天要做”页里能让今天休息，计划整体往后顺延一天：
-
-- **全部休息**：右上角黄色的小圆点，所有在学的书今天都休息（再点一次取消）
-- **单独休息**：“今天要做”页里把鼠标放到那本书上，书名那行右边的“休息”，只休这一本
-- 休息后，今天这一天和后面每一天都往后挪一天，那天的打勾、备注、临时任务跟着一起挪。卡片上会显示“今天休息，明天 X 继续 Day N”
-- **不算断签**：休息日不会让连续打卡归零，但也不 +1
-- **做了一部分再休息**：今天完成不到 2/5 的直接顺延；已经完成 2/5 及以上的，会先问一句“今天的任务不多了，要不要做完再休息？”。选“仍要顺延”也行，已经打的勾会保留，跟着挪到明天
-- **取消休息**：点“取消休息”，日期全部挪回原样，打的勾也回来
-- **休息次数有上限**：每本书能休息的次数是天数的 1/10，至少 1 次（30 天 → 3 次，90 天 → 9 次，7 天 → 1 次，不满一次的舍掉）。按钮上会显示“休息（剩 N 次）”
-  - 用到最后一次时，会先提醒“这是最后一次可以顺延的休息”
-  - 次数用完以后还能休息，但会警告“这次休息会中断连续打卡”。计划照样顺延，那天算断签
-  - “取消休息”会把这次的次数还回来
-
-### 同时学好几本书
-
-两种方式都有，自己选：
-
-- **“今天要做”**（书架上点 ▶）：把所有“在学中”的书今天的内容排在一起，包括学什么、力扣、临时任务。可以直接打勾，算进各自那本书的打卡。点具体事项看详情，和书里一样：学什么弹出备注，力扣弹出题目，临时任务点名字修改、⋯ 里能删。样子像便签：没有标题和分隔线，每本书左边一条自己颜色的细条（和计划书管理里书名前的小圆点同色），书与书之间空开一点。书名平时不显示，**鼠标放到那本书上**，它上方才出现书名、Day 几、🔥 连续打卡天数和 ⊞；**点书名**进到那本书。每行前面是这本书的简称，没有简称就是“学什么”
-- 从“今天要做”点书名进到那本书时，书里左上角会变成“< 今天要做”，点它回到这一页；这一页左上角的 ‹ 回书架
-- **在新窗口打开**：右键书卡片，或者在书里点 ⋯，选“在新窗口打开”；也可以在“今天要做”里把鼠标放到那本书上，点书名右边的 ⊞。打开后会单独弹出一个窗口，固定显示这本书，左上角写着“单独窗口”
-  - 可以开好几个，各自拖到桌面不同的位置
-  - 计划的“显示”（桌面 / 置顶 / 普通）对计划的所有窗口一起生效
-  - 关掉单独窗口不影响主窗口；开着的单独窗口，下次打开 App 会自动恢复
-
-### Today
-
-设置 → 便签 → Today（或右键菜单栏图标）打开今天的便签，写今天想做什么、随手记：
-
-- **单独一个窗口**：和主窗口一样一直放着，能拖到桌面任何地方。别的 App 全屏时也会自动藏起来。右上角 ✕ 关掉（写的内容都在），菜单栏图标里也有“Today”能开关。开着便签退出 App，下次打开会自动恢复
-- Today 和普通便签都会在停笔约 0.5 秒后保存，连续输入时约每 3 秒保存一次。结束编辑、关闭窗口、正常退出、休眠和跨天时会立即保存待写入的内容。
-- **显示方式自己选，和计划窗口分开**：便签右上角的图钉按钮，或设置 → 显示 → 便签，选“桌面 / 置顶 / 普通”（Today和便签一起）。半透明还是跟着计划窗口的设置
-
-- **每天一张**：窗口里不显示日期，就是一张便签；第二天打开自动换成空白的新一张
-- **格式**（按行算，不同行可以混着用），按钮在便签上方：
-  - **正文**、**标题**（加粗加大）
-  - **待办** ☐：点 ☐ 打勾变成 ☑，文字划线；再点一下取消
-  - **圆点** •、**编号** 1. 2. 3.（中间删掉一行会自动重新编号）
-- **两种用法**：先点格式再写，写完一行按回车，下一行自动接着同样的格式（空行再按回车就变回正文）；或者先写字，再选中几行（可以全选）点格式，一起改。选中的几行已经是这个格式，再点一下就变回正文
-- 紧跟在 ☐ • 1. 后面按删除，去掉这一行的格式；⌘Z 能撤销
-- **第二天打开会问**：前一天的便签里还有没打勾的待办，会问“昨天还有 N 条没完成，要继续吗？”。默认全选，不想要的取消勾选：
-  - 点“继续”：勾选的加到今天便签的最后，前一天的便签删掉
-  - 点“不管了”：什么都不带，前一天的便签直接删掉
-  - 前一天全都做完了就不问，直接删掉。不留太多：最多只留今天和前一天（等着问的那张）
-- 鼠标移到 ☐ 上是普通箭头，点一下就打勾
-- 便签存在 `dailynotes.json`，用和 GitHub 一样的写法（`- [ ]` 待办、`- [x]` 做完、`- ` 圆点、`1. ` 编号、`# ` 标题），复制出来贴到别处也认得
-
-每本书都单独存档：天数、打勾、备注都是分开的，换书不会互相覆盖。第一次打开时还没有书，点书架上的“打开计划书”或 📚，再点“+ 新书”导入第一本。
-
-### 便签
-
-设置 → 便签 → 便签（或右键菜单栏图标）打开。就是一张普通的便签：
-
-- **只有一张，内容一直留着**：不分天，第二天不会换新、不会问、不会删
-- 窗口、格式按钮、写法和Today一样（正文、标题、待办、圆点、编号）；显示方式和缩小样式跟Today一起
-- 右上角 ✕ 关掉（写的内容都在）；开着退出 App，下次打开会自动恢复
-- 存在 `regularnote.json`，写法和Today一样（Markdown）
-
-## 一本书里怎么用
-
-- **书的备注**：每本书有一份自己的备注，用来写学习网站、资料、注意事项，放在今天页最上面
-  - 没写过时只有一行灰色的“添加书的备注”，点它开始写
-  - 写好后点“编辑”就地改，点“书的备注”这几个字可以收起成一行，收起状态会记住
-  - 网址会自动变成能点的蓝色链接（`https://…`、`docs.python.org` 这种都认），点了用浏览器打开
-  - 在“编辑这本书”窗口顶部也能改，改的是同一份
-  - “今天要做”页里，有备注的书在书名右边有个黄色圆点，点它弹出备注
-- **今天页**：顶部是 `< 书架`、书名、`Day X / 总天数 · 日期` 和进度条。下面只有两行：**学什么**和**力扣**，前面的方框可以打勾
-- **点“学什么”那行的文字**，会弹出备注：要做什么、怎么做、搜索词（带复制按钮）、过关标准，还有“我的备注”可以自己写。原计划里没写的项（比如没写“怎么做”）直接不显示
-- **点力扣那行**，会弹出题目信息和搜索词，比如 `LeetCode 1 Two Sum`
-- **今天最重要的一件事**：早上写一句，存在这本书当天的记录里
-- **计时**：在设置菜单（右上角灰色小圆点）→ 计时，和任务不挂钩。选 15 / 25 / 45 / 60 / 90 分钟就开始，或者“自定义…”输入分钟数（1–600，会记住上次填的）。计时中，书架、“今天要做”和书里的今天页最上面才显示剩余时间。可以暂停、继续、点 × 结束；到点会响一声并弹通知，可以点“再来一次”
-- 两行都打勾，这天就算完成，进度条加一
-- 昨天没打卡的话，会提示“昨天 Day N 没打卡”，可以选：
-  - **顺延**：没做的那天挪到今天，后面每一天都往后挪；已经打的勾跟着走
-  - **加到今天**：计划不动，没做的事加到今天下面（标着“补 Day N”）一起做，做完算补打卡
-  - **✕ 先不管**：保持原样，算没打卡
-  - 连着几天没打卡会一起处理：顺延从最早没做的那天接着做，加到今天就把这几天都加进来
-  - 这个提示在书里的今天页和“今天要做”页都有。没打卡的那天连续打卡照样会断（和“今日休息”不一样）
-  - 计划的日期全过了、最后几天还没做，也会这样提示（很久没学也能接上）
-
-### 很久没法学：暂停 / 自动顺延（每本书单独设，在书的“⋯”菜单或书架上右键）
-
-- **暂停这本书**：计划停在暂停那天（之前有没打卡的，就停在最早没做的那天）。暂停期间不在“今天要做”里、不提醒没打卡、不算断签，书架上显示“已暂停”。哪天点“继续学习”（书里的今天页、“今天要做”最下面的“暂停中”、菜单里都有），停住的那天就挪到那天，后面每一天往后顺延
-- **没打卡时自动顺延（不问）**：适合偶尔学一下的书。发现没打卡就直接把没做的那天挪到今天、后面往后挪，不弹“顺延 / 加到今天”的提示；没打卡的那天算断签
-- **总览**：点右上角的“总览”，可以看所有天，每行是 Day X、日期、学什么、✓ / ○。点任意一天能看那天的内容并打勾；用左上角的 `< 今天` / `< 总览` 返回
-
-## 今天临时加的任务（可以重复）
-
-- 点今天页顶部“已完成 X / N 天”那一行最右边的 **⊕**，填任务名和时长，比如 `口语练习` + `半小时`。直接在名字里写 `口语练习 半小时` 也行，会自动把“半小时”拆成时长。任务会显示在学什么和力扣下面
-- 在总览里点开某一天时，⊕ 会把任务加到那一天
-- **频率**：默认“仅今天一次”，也可以选：
-  - 每天都有
-  - 每周几天（点选周一到周日）
-  - 每隔几天（2–30 天）
-  - 工作日
-  - 周末
-- **结束日期**：选了重复之后可以“设结束日期”，不设就一直到这本书的最后一天
-- 加好的任务和学什么、力扣一样能打勾。点任务名可以修改；右边的 ⋯ 里也能修改、删除。重复任务的名字后面有 ↻ 图标，鼠标停上去能看到频率
-- **改 / 删重复任务**时会先问一句：“只改今天这一次，还是以后都改？”
-  - 只改 / 只删今天：只影响今天这一行，以后照旧
-  - 以后都改 / 都删：从今天起换成新的样子，或者从今天起不再出现；以前的日子不受影响
-- 这些任务**不会改原计划**，也**不影响打卡**，打卡只看学什么和力扣。临时任务按日期存着：在总览里点开以前的某一天，能看到那天加过的任务
-- 每本书的任务分开存，换书不串
-
-## 打卡和连续天数
-
-- **打卡**：当天“学什么”和力扣都打勾，就算打卡成功，日历上那天会点亮。当天 23:59 之前打勾都算当天
-- **连续打卡**：按自然日算，中间断一天就归零重新算；**累计打卡**不会归零
-- **补打卡**：昨天没打卡，今天打开会提示，选“加到今天”就能在今天补做昨天的事。补打的只算进累计天数，不算进连续天数，日历上是橙色
-- **提前打勾**：给还没到的一天打勾，不会先打卡；等到那天打开 App，会自动记成当天打卡
-- **取消打勾**：撤掉那天的打卡，也撤掉还没做的复习
-- **学习时长**：每次打卡按 2.5 小时算。⋯ 菜单里勾上“保底 1.5 小时版”后，之后的打卡按 1.5 小时算
-- **在哪里看**：
-  - 书架卡片上有“连续打卡 X 天 · 累计 Y 天 · 学习 Z 小时”
-  - 今天页的进度条下面有“已连续打卡 X 天”；断了会显示“昨天没打卡，今天重新开始”
-  - 总览页顶部是打卡日历：蓝色实心 = 已打卡，橙色 = 补打，空心圆 = 缺卡，灰色 = 还没到。点日历里的任意一天，就能看那天的内容
-- 每本书的打卡分开算，换书不会串
-
-## 复习提醒和力扣错题本
-
-- **复习**：每完成一天，会在完成后的第 7 天和第 14 天各排一次复习。比如 11/21 完成 Day 1，11/28 和 12/05 的今天页底部就会出现“今天要复习：Day 1 …”
-  - 点那行文字会弹出那天的备注，复习就是重做那天的过关标准
-  - 做完点“复习完了”。哪天没复习，这条会一直留着，直到你复习完
-- **错题本**：力扣那行右边有“难 / 错了”，点一下这道题就进错题本。3 天后，今天页底部会出现“今天要重做力扣：…”
-  - 点错了：同一个位置会变成橙色的“⊗ 在错题本”，再点一下就移出
-  - 点“做出来了”，这道题就从错题本移出
-  - 点“没做出来”，再排到 3 天后
-- **计划里写了“重做”的那天**（比如 Day 30 的“1 + 20 + 704 三道重做”）：不管这几道题在不在错题本里，那天今天页底部都会列出这几道题。题名会从前面的天里自动找出来
-- **看错题本**：总览页里点“错题本（N 道）”，能看题号、题名、第一次做的日期、下次重做的日期，也能重做、移出
-- **提醒方式**：复习和重做的提醒只出现在今天页底部，不弹窗。想要系统通知，可以在设置（右上角灰色小圆点）里打开“复习 / 重做提醒发系统通知”（默认关，每天最多提醒一次）
-
-## 导入新书（比如 AI 计划）
-
-1. 在书架上点 **+ 新书**。还没有现成的计划？窗口顶部有“还没有计划？让 AI 帮你生成”：
-   - 点**复制提示词**，整段发给 AI（Claude / ChatGPT 都行），不用改。AI 会一个一个问你：想学什么、多少天、每天多久、什么水平、想做出什么、有什么偏好；问完先总结给你确认，你说“可以”它再生成
-   - AI 生成的全文直接粘贴进来就能识别：
-     - `书名：…` 会自动填成书名
-     - `Day 1 · 2026-12-21（周一）：…` 和下面不带 `- ` 的 `学什么：…` 等标签都认识，外面包着 ``` 也没关系
-     - “背景原理搜什么”和“计算机逻辑搜什么”是同一项，两种写法都认
-     - 选填的“力扣”“复刻项目”“练习 / 作业”，有就单独显示一栏，没有就不显示
-   - 不只是编程，练口语、读书、健身这类计划也能用
-   - AI 写了“待确认”的地方会标黄，提醒你去改
-   - 点“看一眼”可以先看提示词全文
-2. 把计划文字粘贴进去，或者点“导入文件…”选一个 .md / .txt。支持三种写法：
-   - 按天写：`## Day 1 · 11/21（六）— 变量 + 内存`，下面跟 `- **学什么**：…`、`- **直接搜什么**：…`、`- **动手做什么**：…`、`- **过关标准**：…` 这样的条目，力扣表格也会自动对上
-   - 按日期写：`11/21：学什么……`
-   - 一行一条任务：每行算一天
-3. 点**生成计划**，会打开检查窗口。拿不准的天会标黄 ⚠︎，并写明原因（比如“没找到过关标准”），App 不会自己编内容
-   - 顶部黄条会实时显示还有几天待确认。看过觉得都没问题，点黄条右边的**全部确认**就能一次去掉所有黄标，不用一天一天点。点“放进书架 / 保存”后才生效，点“取消”就当没点过
-4. 在检查窗口里可以改标题、改备注、改日期、改力扣题、加一天（＋）、删一天（－），拖动左边的列表还能换顺序
-   - **改日期**：默认打开“改日期时，后面的天跟着顺延”，比如 Day 1 从 11/21 改到 11/23，后面每天都往后挪 2 天。关掉就只改这一天
-   - 为了不让两天撞到同一个日期，日期选择有范围：不能早于前一天；关掉顺延时也不能晚于后一天
-   - 保存后，那天的打勾、备注、今天最重要的一件事、临时任务会跟着搬到新日期。打卡和复习是按真实日历记的历史，不跟着搬
-5. 点**放进书架**
-
-想改已经放进书架的书：右键卡片 → 编辑这本书…。编辑窗口里有“恢复到导入时的版本”。
-
-## 让 AI 来操控（MCP）
-
-DailyPlan 自带一个 MCP 接口，支持 MCP 的 AI（Claude Code、Claude 桌面版等，以后接 Meta Muse 也走这里）可以直接帮你查计划、打勾、加任务。
-
-**能做的 9 件事**（不开放任何删除）：
-
-| 动作 | 说明 |
-|---|---|
-| `list_books` | 列出书架上的书：状态、天数、完成情况、连续打卡、今天第几天 |
-| `get_today` | 今天要做什么：每本在学的书今天的学什么 / 力扣 / 任务（含是否打勾）、最重要的一件事、书的备注、要复习 / 重做的 |
-| `get_day` | 某本书某一天的完整内容 |
-| `set_check` | 给学什么 / 力扣 / 任务打勾或取消 |
-| `add_task` | 加任务，可选频率（仅一次 / 每天 / 每周几天 / 每隔几天 / 工作日 / 周末）和结束日期 |
-| `set_most_important` | 写“今天最重要的一件事” |
-| `set_book_note` | 写书的备注（加在后面或整个替换） |
-| `import_book` | 导入一本新书（给计划全文） |
-| `timer` | 计时：开始 / 暂停 / 继续 / 结束 / 查看 |
-
-书可以用名字的一部分来指，比如“口语”。
-
-**怎么接上**：MCP 的启动命令就是 App 本身加上 `--mcp` 参数。下面的路径换成你的 `DailyPlan.app` 实际所在位置，放在“应用程序”里就是 `/Applications/DailyPlan.app`。
-
-- Claude Code：
-
-  ```bash
-  claude mcp add dailyplan -- /Applications/DailyPlan.app/Contents/MacOS/DailyPlan --mcp
-  ```
-
-- Claude 桌面版，或其他用 JSON 配置的 MCP 客户端：
-
-  ```json
-  {
-    "mcpServers": {
-      "dailyplan": {
-        "command": "/Applications/DailyPlan.app/Contents/MacOS/DailyPlan",
-        "args": ["--mcp"]
-      }
+```json
+{
+  "mcpServers": {
+    "dailyplan": {
+      "command": "/Applications/DailyPlan.app/Contents/MacOS/DailyPlan",
+      "args": ["--mcp"]
     }
   }
-  ```
-
-接上以后，直接跟 AI 说“我今天要做什么”“把 Python 书今天的力扣打勾”“给口语书加个任务，每周一三五跟读 20 分钟”就行。
-
-**安全**：
-- 入口只在本机（127.0.0.1）开放，别的电脑连不上。每次启动会生成一个随机口令，存在数据文件夹的 `api.json` 里，只有你自己能读
-- 改动都由 App 自己执行，界面会立刻刷新，不会和外部程序抢着写文件
-- App 没开的话，AI 第一次调用时会自动把它打开
-- 不想让 AI 碰：设置（右上角灰色小圆点）里取消勾选“允许 AI / 外部程序操控（MCP）”。关掉后 AI 的每个请求都会被拒绝
-
-## 数据存在哪
-
-`~/Library/Application Support/DailyPlan/`
-
-| 文件 | 内容 |
-|---|---|
-| `plans.json` | 书架上所有的书（含 `archived` 归档标记、`bookNote` 书的备注、`alias` 简称，力扣题会拆出 `leetcodeId / leetcodeTitleEN / leetcodeTitleCN`）。每个计划里存着导入时的原文 `rawText`，“恢复到导入时的版本”就是重新解析这份原文 |
-| `progress.json` | 按书 id 分开存，和计划内容分开。每本书里有：`days`（每天的打勾 `learn` / `leetcode`、今天最重要的一件事 `mostImportant`、我的备注、`carriedTo`（没打卡的那天选了“加到今天”，加到了哪天））、`checkins`（按时打卡）、`makeups`（补打）、`hours` / `totalHours` / `hoursPerDay`（学习时长）、`reviews` / `reviewsDone`（复习安排和完成情况）、`wrongLeetcode`（错题本）、`recurringTasks`（重复任务的规则，只存一条，每天按规则生成）；每天的 `days` 里还有 `extraTasks`（这天临时加的任务）、`recurringDone`（这天打了勾的重复任务）和 `overrides`（“只改今天”的改动） |
-| `dailynotes.json` | Today：`notes`（日期 → 那天便签的内容，Markdown 写法）、`asked`（哪些日期已经问过“昨天没完成的要继续吗”） |
-
-想从头再来，就退出 App，删掉这个文件夹，再重新打开。
-
-## 和需求文档的出入
-
-- 原计划里没有“怎么做”，没写的项在备注里直接不显示，没有编内容
-- 打开 App 先到书架（按需求第 1、4 节）。窗口常驻时，退回书架之前会一直停在你看的那本书里
-- `plans.json` / `progress.json` 存在 `~/Library/Application Support/DailyPlan/`，不放在工程文件夹里：App 运行时不能往自己的安装包里写东西
-- 旧版本存的数据（`topThing` 字段、按日期直接存的 `progress.json`）会自动转成新格式，之前的数据不会丢
-- 补打卡在 `progress.json` 里单独存成 `makeups`，没有放进 `checkins`。这样才能做到“补打只算累计、不算连续”
-- 重复任务“以后都改”：旧规则会在前一天结束，从今天起换一条新规则，这样以前那些天显示的还是原来的样子。所以改过的任务在 `recurringTasks` 里可能有两条
-- 书架状态多了一种“已结束”：日期已经过了，但没有全部打完勾。全部打完才算“已完成”
-
-## 测试用（只在 Debug 版里有效）
-
-在 Xcode 的 Scheme → Run → Arguments 里加 `-debugToday 2026-12-20`（假装今天是那天，测打卡、复习很方便）、`-dataDir /tmp/test`（用一个测试数据文件夹，不碰真实数据），就能假装今天是那天，不用改系统日期。加 `-snapshotPage today` 可以跳过书架，直接打开当前这本书。
-
-## 工程结构
-
+}
 ```
-DailyPlanMac/
-├── DailyPlan.xcodeproj
-├── DailyPlanApp/
-│   ├── DailyPlanApp.swift     # 入口：普通启动是 App，带 --mcp 是 MCP 接口
-│   ├── FloatingWindow.swift   # 浮动窗口（桌面 / 置顶 / 普通）、每本书的单独窗口、菜单栏、开机启动
-│   ├── PlanModel.swift        # 数据模型、日期工具
-│   ├── PlanParser.swift       # 粘贴文字 → 每天的任务
-│   ├── ProgressStore.swift    # plans.json / progress.json 读写、今天是 Day 几
-│   ├── ShelfView.swift        # 书架、“今天要做”汇总
-│   ├── ContentView.swift      # 页面切换、今天页、总览、备注卡片
-│   ├── StudyTimer.swift       # 计时（常用时长 + 自定义）
-│   ├── CheckinModel.swift     # 打卡 / 复习 / 错题本的数据结构
-│   ├── CheckinViews.swift     # 打卡日历、连续天数、今天要复习 / 重做、错题本页
-│   ├── TaskModel.swift        # 临时任务、重复任务、频率规则
-│   ├── TaskStore.swift        # 加 / 改 / 删任务（只改今天 or 以后都改）
-│   ├── TaskViews.swift        # 任务行、“加一个今天的任务”、输入框
-│   ├── BookNoteViews.swift    # 书的备注：今天页顶部卡片、链接识别、“今天要做”里的圆点
-│   ├── DailyNote.swift        # Today：每天一张、存 dailynotes.json、Markdown 格式转换、第二天询问
-│   ├── DailyNoteViews.swift   # Today和便签的窗口、格式按钮、带格式的编辑器
-│   ├── CollapseViews.swift    # 窗口缩小成一条或小圆 / 放大
-│   ├── LocalAPI.swift         # 本机入口（127.0.0.1 + 口令）和开放给 AI 的 9 个动作
-│   ├── MCPServer.swift        # DailyPlan --mcp：MCP 接口，把 AI 的指令转给 App
-│   └── PlanEditorView.swift   # 导入窗口、编辑窗口、AI 提示词
-└── README.md
-```
+
+| Task | Tools |
+| --- | --- |
+| Read plans | `list_books`, `get_today`, `get_day` |
+| Update progress | `set_check`, `add_task`, `set_most_important` |
+| Manage books | `set_book_note`, `import_book` |
+| Control the timer | `timer` |
+
+</details>

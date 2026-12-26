@@ -295,7 +295,7 @@ struct PauseMenuItems: View {
         } else {
             Button("暂停这本书") { store.pause(plan.id) }
         }
-        Toggle("没打卡时自动顺延（不问）", isOn: Binding(
+        Toggle("没打卡时自动顺延", isOn: Binding(
             get: { store.book(plan).autoPostpone },
             set: { store.setAutoPostpone(plan.id, $0) }))
     }
@@ -327,6 +327,66 @@ struct PausedCard: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .widgetCard(Color.secondary.opacity(0.1))
+    }
+}
+
+/// 一次顺延涉及同一本书的整个日程，点圆点才展示具体影响。
+struct ShiftDot: View {
+    @EnvironmentObject private var store: PlanStore
+    let planID: UUID
+    let shift: AutoShift
+    @State private var showing = false
+    @State private var carryFailed = false
+
+    init?(_ plan: Plan, in store: PlanStore, day: PlanDay) {
+        guard let pending = store.pendingShift(plan) else { return nil }
+        guard day.id == pending.firstID, day.date == pending.date else { return nil }
+        planID = plan.id
+        shift = pending
+    }
+
+    var body: some View {
+        Button {
+            carryFailed = false
+            showing = true
+        } label: {
+            Circle()
+                .fill(Color(hue: shift.dotHue ?? 0.55, saturation: 0.8, brightness: 1))
+                .frame(width: 5, height: 5)
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("已自动顺延，点一下可改为加到今天")
+        .accessibilityLabel("已自动顺延，选择是否加到今天")
+        .popover(isPresented: $showing) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("要加到今天吗？").font(.headline)
+                Text(shift.summary + "。加到今天会恢复原日程，漏做的任务和今天的一起做。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if carryFailed {
+                    Text("原日期有其他记录，请在总览中核对。").font(.caption)
+                }
+                HStack {
+                    Spacer()
+                    Button("保留顺延") {
+                        showing = false
+                        store.dismissShift(planID, token: shift.token)
+                    }
+                    Button("加到今天") {
+                        if store.convertShiftToCarry(planID, token: shift.token) {
+                            showing = false
+                        } else {
+                            carryFailed = true
+                        }
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
+            .frame(width: 232)
+        }
     }
 }
 
@@ -430,7 +490,7 @@ struct DayDetail: View {
         VStack(alignment: .leading, spacing: 10) {
             CheckRow(checked: store.binding(plan, day.date, \.learn),
                      text: "学什么：\(day.learnTopic)",
-                     review: !day.needsReview.isEmpty) { showLearn = true }
+                     review: !day.needsReview.isEmpty, shiftDot: ShiftDot(plan, in: store, day: day)) { showLearn = true }
                 .popover(isPresented: $showLearn, arrowEdge: .leading) {
                     NoteCard(plan: plan, day: day)
                 }
@@ -481,6 +541,7 @@ struct CheckRow: View {
     @Binding var checked: Bool
     let text: String
     let review: Bool
+    var shiftDot: ShiftDot? = nil
     let onTap: () -> Void
     @Environment(\.panelFamily) private var family
 
@@ -504,11 +565,15 @@ struct CheckRow: View {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
                             .help("这天有待确认的地方，去“编辑当前计划”里改")
                     }
-                    Spacer(minLength: 0)
+                    if shiftDot == nil { Spacer(minLength: 0) }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if let shiftDot {
+                shiftDot.layoutPriority(1)
+                Spacer(minLength: 0)
+            }
         }
     }
 }

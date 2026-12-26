@@ -8,6 +8,23 @@ struct WrongItem: Codable, Hashable {
     var nextReview: String     // 下次重做的日期
 }
 
+/// 仅保留最近一次自动移动的起点。改回补做时反向移动日程，保留用户刚刚编辑的内容。
+struct AutoShift: Codable {
+    var token = UUID()
+    var dotHue: Double?    // 旧记录缺少色相时，界面使用固定的蓝色
+    let date: String
+    let firstID: UUID
+    let originalDate: String
+    let count: Int
+
+    var summary: String {
+        if count > 1 { return "已有 \(count) 天的任务自动顺延" }
+        let yesterday = DateUtil.adding(days: -1, to: date)
+        let label = originalDate == yesterday ? "昨天" : DateUtil.short(originalDate)
+        return "\(label)的任务已自动顺延到今天"
+    }
+}
+
 /// 一本书的全部进度，progress.json 里按书 id 存：
 /// {
 ///   "<planId>": {
@@ -38,12 +55,13 @@ struct BookProgress: Codable {
     var pausedOn: String? = nil                // 暂停这本书的那天（暂停中才有）：计划定格在那天，点“继续学习”才从那天起顺延
     var pausedFrom: String? = nil              // 停在哪天：暂停时还没做完的最早那天（之前有没打卡的就是那天）
     var pauseDays: [String] = []               // 以前暂停过的日子：不算断签
-    var autoPostpone = false                   // 没打卡时自动顺延（不问；算断签）
+    var autoPostpone = false
+    var autoShift: AutoShift?
 
     init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case days, checkins, makeups, hours, totalHours, hoursPerDay, reviews, reviewsDone, wrongLeetcode, recurringTasks, restDays, overLimitRests, pausedOn, pausedFrom, pauseDays, autoPostpone
+        case days, checkins, makeups, hours, totalHours, hoursPerDay, reviews, reviewsDone, wrongLeetcode, recurringTasks, restDays, overLimitRests, pausedOn, pausedFrom, pauseDays, autoPostpone, autoShift
     }
 
     struct AnyKey: CodingKey {
@@ -73,6 +91,7 @@ struct BookProgress: Codable {
             pausedOn = try c.decodeIfPresent(String.self, forKey: .pausedOn)
             pausedFrom = try c.decodeIfPresent(String.self, forKey: .pausedFrom)
             pauseDays = try c.decodeIfPresent([String].self, forKey: .pauseDays) ?? []
+            autoShift = try c.decodeIfPresent(AutoShift.self, forKey: .autoShift)
             autoPostpone = try c.decodeIfPresent(Bool.self, forKey: .autoPostpone) ?? false
         } else {
             // 旧格式：{ "2026-11-21": {...}, ... } 直接按日期存
@@ -99,6 +118,7 @@ struct BookProgress: Codable {
         try c.encodeIfPresent(pausedOn, forKey: .pausedOn)
         try c.encodeIfPresent(pausedFrom, forKey: .pausedFrom)
         if !pauseDays.isEmpty { try c.encode(pauseDays, forKey: .pauseDays) }
+        try c.encodeIfPresent(autoShift, forKey: .autoShift)
         if autoPostpone { try c.encode(autoPostpone, forKey: .autoPostpone) }
     }
 

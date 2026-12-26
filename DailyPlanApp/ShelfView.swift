@@ -283,7 +283,7 @@ struct BulkBar: View {
                     .disabled(!books.contains { store.isPaused($0) })
                     .help("暂停的那几本从今天接着学，后面的往后顺延")
                 Menu {
-                    Button("打开：没打卡时自动顺延（不问）") { for p in books { store.setAutoPostpone(p.id, true) } }
+                    Button("打开：没打卡时自动顺延") { for p in books { store.setAutoPostpone(p.id, true) } }
                     Button("关闭：没打卡时问我") { for p in books { store.setAutoPostpone(p.id, false) } }
                     Divider()
                     Button("没打卡的天现在顺延") { for p in books { store.postponeMissed(p.id) } }
@@ -387,6 +387,7 @@ struct BookCard: View {
 
 /// 窗口里的 App 菜单：菜单栏图标被刘海挡住时也能找到开机启动、桌面模式、退出
 struct AppMenuItems: View {
+    @AppStorage("autoPostponeDefault") private var autoPostponeDefault = false
     @EnvironmentObject var settings: WindowSettings
 
     var body: some View {
@@ -407,6 +408,7 @@ struct AppMenuItems: View {
                 Button("便签") { AppDelegate.shared.openRegularNoteWindow() }
             }
         }
+        WidgetSizeMenu()
         Section("缩小样式") {
             ControlGroup {
                 Menu("计划") {
@@ -427,6 +429,9 @@ struct AppMenuItems: View {
         Divider()
         TimerMenu()
         Menu("更多") {
+            Toggle("自动顺延（全部计划及新书）", isOn: Binding(
+                get: { autoPostponeDefault },
+                set: { PlanStore.shared.setAutoPostponeForAll($0) }))
             Toggle("开机启动", isOn: Binding(
                 get: { LoginItem.isEnabled },
                 set: { on in
@@ -590,7 +595,7 @@ struct TodaySummaryView: View {
                 MissedPrompt(plan: plan, compact: true)
                 // 点具体事项看详情（和书里一样），点上面的书名才进到书里
                 CheckRow(checked: store.binding(plan, day.date, \.learn),
-                         text: "\(plan.rowLabel)：\(day.learnTopic)", review: !day.needsReview.isEmpty) { showLearn = true }
+                         text: "\(plan.rowLabel)：\(day.learnTopic)", review: !day.needsReview.isEmpty, shiftDot: ShiftDot(plan, in: store, day: day)) { showLearn = true }
                     .popover(isPresented: $showLearn, arrowEdge: .leading) { NoteCard(plan: plan, day: day) }
                 if !day.leetcode.isEmpty {
                     CheckRow(checked: store.binding(plan, day.date, \.leetcode),
