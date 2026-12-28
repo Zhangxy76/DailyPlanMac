@@ -22,7 +22,8 @@ final class PanelState: ObservableObject {
     }
     /// 现在缩成的样子（缩小时按设置定；设置改了会跟着换）
     @Published private(set) var shape: CollapseStyle = .bar
-    let title: String
+    @Published var title: String
+    @Published var noteColor: Color?
     let icon: String
     let autosave: String              // 用来记住缩小前的大小（重启后也记得）
     var normalMinSize: NSSize         // 展开时的最小尺寸
@@ -37,7 +38,7 @@ final class PanelState: ObservableObject {
 
     /// 设置里给这个窗口选的缩小样式（便签和计划分开选）
     var wantedStyle: CollapseStyle {
-        autosave == "DailyPlanNote" || autosave == "DailyPlanRegularNote"
+        autosave == "DailyPlanNote" || autosave.hasPrefix("DailyPlanRegularNote")
             ? WindowSettings.shared.noteCollapseStyle : WindowSettings.shared.collapseStyle
     }
 
@@ -230,7 +231,7 @@ struct CollapsedBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: state.icon).foregroundStyle(.secondary)
+            Image(systemName: state.icon).foregroundStyle(state.noteColor ?? Color.secondary)
             Text(state.title).font(.headline).lineLimit(1)
             Spacer(minLength: 4)
             Button { state.expand() } label: {
@@ -262,7 +263,7 @@ struct CollapsedCircle: View {
             }
             Image(systemName: state.icon)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(state.noteColor ?? Color.secondary)
         }
         .frame(width: PanelState.circleSize, height: PanelState.circleSize)
         .contentShape(Circle())

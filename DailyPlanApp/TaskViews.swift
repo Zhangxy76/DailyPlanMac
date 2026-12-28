@@ -5,6 +5,7 @@ struct TaskSection: View {
     @EnvironmentObject var store: PlanStore
     let plan: Plan
     let date: String
+    var onlyID: String? = nil
 
     @State private var editing: EditRequest?
     @State private var askScope: PendingAction?
@@ -23,7 +24,7 @@ struct TaskSection: View {
     }
 
     var body: some View {
-        let rows = store.tasks(plan, date)
+        let rows = store.tasks(plan, date).filter { onlyID == nil || $0.id == onlyID }
         VStack(alignment: .leading, spacing: 10) {
             ForEach(rows) { row in
                 TaskRowView(row: row,

@@ -42,6 +42,10 @@ struct DailyNoteView: View {
     private var header: some View {
         HStack(spacing: 6) {
             Text("Today").font(.headline)
+            Button { AppDelegate.shared.newRegularNote() } label: { Image(systemName: "plus") }
+                .help("新建普通便签")
+            Button { AppDelegate.shared.showNoteManager() } label: { Image(systemName: "list.bullet") }
+                .help("便签管理")
             Spacer()
             if onClose != nil {
                 CollapseButton()
@@ -54,48 +58,6 @@ struct DailyNoteView: View {
             }
         }
         .buttonStyle(.borderless)
-    }
-}
-
-// MARK: - 便签：一张，不分天，写什么一直留着
-
-/// 便签的单独窗口
-struct RegularNoteWindowView: View {
-    @EnvironmentObject var settings: WindowSettings
-    var body: some View {
-        RegularNoteView(onClose: { AppDelegate.shared.closeRegularNoteWindow() })
-            .padding(.top, 12)     // 没有标题栏，顶部多留点，避开大圆角
-            .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)
-            .background(WindowBackground())
-    }
-}
-
-struct RegularNoteView: View {
-    var onClose: (() -> Void)? = nil
-    @StateObject private var editor = NoteEditorController()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("便签").font(.headline)
-                Spacer()
-                CollapseButton()
-                NoteModeMenu().padding(.leading, 4)
-                if let onClose {
-                    Button(action: onClose) { Image(systemName: "xmark") }
-                        .padding(.leading, 6)
-                        .help("关掉便签（写的内容都在，设置 → 便签 → 便签再打开）")
-                }
-            }
-            .buttonStyle(.borderless)
-            FormatBar(editor: editor)
-            NoteEditor(controller: editor, date: RegularNoteStore.key, backing: RegularNoteStore.shared)
-                .frame(maxHeight: .infinity)
-                .padding(6)
-                .widgetCard(Color.primary.opacity(0.04))
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -226,7 +188,7 @@ struct NoteEditor: NSViewRepresentable {
     // 仅工具栏订阅格式变化，编辑器只使用控制器引用。
     let controller: NoteEditorController
     let date: String
-    /// 内容存在哪：Today（按日期），便签（一张）
+    /// 内容存在哪：Today（按日期），普通便签（按 ID）
     var backing: NoteBacking = DailyNoteStore.shared
 
     func makeNSView(context: Context) -> NSScrollView {

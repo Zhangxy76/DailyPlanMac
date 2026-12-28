@@ -8,13 +8,13 @@ Turn a list into a daily study plan. Pin it to your Mac desktop, tick off today�
 
 ## Install
 
-**Have the ZIP?** Unzip it, drag `DailyPlan.app` into Applications, and open it. Click the checkmark in the menu bar to show or hide the main window.
+**Have the ZIP?** Unzip it, drag `DailyPlan.app` into Applications, and open it. Use **打开书架** for the main window and the menu bar checkmark for the desktop list.
 
 **Building from source?** [Follow the Xcode steps below](#build-from-source).
 
 ## Try a plan
 
-Each study plan is a *book* on your shelf. Open **📚 → + 新书**, name your book *Street Photography*, and paste these three lines. Each line becomes one day.
+Each study plan is a *book* on your shelf. Click **＋** beside **我的书架**, name your book *Street Photography*, and paste these three lines. Each line becomes one day.
 
 ```text
 Photograph the same street at sunrise and sunset.
@@ -24,7 +24,7 @@ Write a caption for each photo.
 
 Click **生成计划**, check the dates and any yellow highlights, then click **放进书架**. You can also import `.md` and `.txt` files.
 
-Click **▶ 今天要做** to see today’s tasks across all your books. Click the text for details, tick the box to finish, or use **⊕** to add a one-off or repeating task.
+The desktop widget shows today’s tasks across all your books. Click a task title for details, tick the box to finish, or right-click the header and choose **添加任务** for a one-off or repeating task.
 
 ### 🌧️ What if it rains on Day 1?
 
@@ -37,11 +37,20 @@ Yesterday you missed the photoshoot. Today you planned to edit. You have two opt
 
 Turn on **设置 → 更多 → 自动顺延** to postpone missed work automatically. This checks existing books immediately and sets the default for new ones. You can adjust each book under **⋯**.
 
-**Changed your mind?** Click the little colored dot beside the shifted lesson in **今天要做** or the book’s daily view. Choose **加到今天** to restore the schedule and catch up, or **保留顺延** to keep the new dates. The dot gets a random color once per shift and keeps it through restarts. It appears only on the day of the shift, beside the lesson.
+**Changed your mind?** Click the little colored dot beside the shifted lesson in **Just do it！** or the book’s daily view. Choose **加到今天** to restore the schedule and catch up, or **保留顺延** to keep the new dates. The dot gets a random color once per shift and keeps it through restarts. It appears only on the day of the shift, beside the lesson.
+
+## Bookshelf and desktop
+
+Use **打开书架** in the menu bar to manage books, read today's lesson, review the schedule, edit book notes or open the wrong-answer notebook. Drag the header to move the desktop list. Right-click it to open the shelf, add a task, or choose **自定义标题…**. Clear the title and save to restore **Just do it！**. Closing the shelf leaves the desktop list available. Left-click the menu bar checkmark to show or hide the list.
+
+- In **Just do it！**, each color stripe matches a book in the sidebar. Hover for the book name or enable **始终显示书名** in the header’s context menu.
+- Click a star to prioritize a task within its book. **只看重点** filters the list. Click a title to view details or add steps. Steps are independent of the main checkbox. Only the scheduled lesson and LeetCode work determine check-in.
+- Small shows the next task per book. Click **+N** for more. Medium shows compact rows. Large adds check-in details, stars and notes along the bottom.
+- **新建普通便签** and **便签管理** are available from the menu bar. Today keeps its own daily rollover.
 
 ## Window sizes
 
-Open **组件大小** from the plan’s settings or a note’s pin menu. Each window remembers its size. Drag an edge or corner to fine-tune it.
+Open **组件大小** from the desktop list’s **…** menu or a note’s pin menu. Each window remembers its size. Drag an edge or corner to fine-tune it.
 
 | Small | Medium | Large |
 | :---: | :---: | :---: |
@@ -51,7 +60,8 @@ Choose desktop (**桌面**), always on top (**置顶**), or normal (**普通**) 
 
 ## Daily habits
 
-- **Today** starts fresh each morning. Choose which unchecked items to bring along. Keep long-term notes in **便签**.
+- **Today** starts fresh each morning. Choose which unchecked items to bring along. Keep long-term notes in separate windows with **新建普通便签**. Click the title to rename a note or change its color.
+- Right-click the menu bar checkmark and choose **便签管理** to search titles and text, open closed notes or collapse windows. Closing a note keeps its content. Use **删除** to delete a regular note. You can undo the most recent deletion until you quit.
 - **Streaks** count on-time check-ins. Catch-up work counts toward your total. An eligible rest day protects your streak.
 - **Reviews** come back after 7 and 14 days. Flag a tricky LeetCode problem to retry in 3 days.
 - **Focus timer** runs independently of your tasks. Pick a preset or set 1–600 minutes.
@@ -68,7 +78,7 @@ Quit DailyPlan and copy `~/Library/Application Support/DailyPlan/`. To restore, 
 | `plans.json` | Schedules, book notes, and original imports |
 | `progress.json` | Check-ins, task history, reviews, and automatic shifts |
 | `dailynotes.json` | Today and pending carry-over choices |
-| `regularnote.json` | The persistent note |
+| `regularnote.json` | All persistent notes, titles and colors. Back up this file before returning to an older version that only supports one note. |
 
 </details>
 

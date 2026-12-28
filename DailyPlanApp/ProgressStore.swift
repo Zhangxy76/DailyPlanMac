@@ -81,8 +81,28 @@ final class PlanStore: ObservableObject {
     }
 
 
+    private var saveProgressWorkItem: DispatchWorkItem?
+
     private func savePlans() { write(plans, to: plansURL) }
-    private func saveProgress() { write(progress, to: progressURL) }
+    private func saveProgress() {
+        saveProgressWorkItem?.cancel()
+        saveProgressWorkItem = nil
+        write(progress, to: progressURL)
+    }
+
+    private func scheduleSaveProgress() {
+        saveProgressWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.saveProgress()
+        }
+        saveProgressWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
+    }
+
+    func flushProgress() {
+        guard saveProgressWorkItem != nil else { return }
+        saveProgress()
+    }
     private func saveSettings() { UserDefaults.standard.set(currentPlanID?.uuidString, forKey: "currentPlanID") }
 
     private func write<T: Encodable>(_ value: T, to url: URL) {
@@ -196,6 +216,7 @@ final class PlanStore: ObservableObject {
         let t = DateUtil.today()
         if t != today {
             NoteTextView.flushAll()
+            flushProgress()
             today = t
             syncAllToday()
         }
@@ -206,9 +227,10 @@ final class PlanStore: ObservableObject {
     func state(for plan: Plan?) -> TodayState {
         guard let plan, let first = plan.days.first, let last = plan.days.last else { return .empty }
         if let d = pausedDay(plan) { return .paused(d) }
+        // 第一天休息也会把开学日挪到明天，先识别休息，保留取消入口。
+        if book(plan).restDays.contains(today), let next = plan.days.first(where: { $0.date > today }) { return .rest(next) }
         if today < first.date { return .notStarted(first) }
         if today > last.date { return .finished(last) }
-        if book(plan).restDays.contains(today), let next = plan.days.first(where: { $0.date > today }) { return .rest(next) }
         if let d = plan.days.first(where: { $0.date == today }) { return .active(d) }
         // 日期中间有空档（用户改过日期）：显示今天之前最近的一天
         let prev = plan.days.last(where: { $0.date < today }) ?? first
@@ -229,29 +251,33 @@ final class PlanStore: ObservableObject {
 
     func book(_ plan: Plan) -> BookProgress { progress[plan.id.uuidString] ?? BookProgress() }
 
-    func mutate(_ plan: Plan, _ f: (inout BookProgress) -> Void) {
+    func mutate(_ plan: Plan, saveImmediately: Bool = true, _ f: (inout BookProgress) -> Void) {
         var b = book(plan)
         f(&b)
         progress[plan.id.uuidString] = b
-        saveProgress()
+        if saveImmediately {
+            saveProgress()
+        } else {
+            scheduleSaveProgress()
+        }
     }
 
     func progress(_ plan: Plan, _ date: String) -> DayProgress {
         book(plan).days[date] ?? DayProgress()
     }
 
-    func setProgress(_ plan: Plan, _ date: String, _ p: DayProgress) {
-        mutate(plan) { $0.days[date] = p }
-        syncCheckin(plan, date)
+    func setProgress(_ plan: Plan, _ date: String, _ p: DayProgress, saveImmediately: Bool = true) {
+        mutate(plan, saveImmediately: saveImmediately) { $0.days[date] = p }
+        if saveImmediately { syncCheckin(plan, date) }
     }
 
-    func binding<T>(_ plan: Plan, _ date: String, _ kp: WritableKeyPath<DayProgress, T>) -> Binding<T> {
+    func binding<T>(_ plan: Plan, _ date: String, _ kp: WritableKeyPath<DayProgress, T>, debounced: Bool = false) -> Binding<T> {
         Binding(
             get: { self.progress(plan, date)[keyPath: kp] },
             set: { v in
                 var p = self.progress(plan, date)
                 p[keyPath: kp] = v
-                self.setProgress(plan, date, p)
+                self.setProgress(plan, date, p, saveImmediately: !debounced)
             })
     }
 

@@ -179,7 +179,19 @@ struct Plan: Codable, Identifiable, Hashable {
     }
 }
 
-/// 打勾记录 + 用户当天自己写的内容（和计划数据分开存）
+/// 组件里的步骤和重点与主任务的打卡分开。
+struct StudyStep: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var title: String
+    var done = false
+}
+
+struct TaskDetails: Codable, Hashable {
+    var starred = false
+    var steps: [StudyStep] = []
+    var isEmpty: Bool { !starred && steps.isEmpty }
+}
+
 struct DayProgress: Codable, Hashable {
     var learn = false
     var leetcode = false
@@ -192,14 +204,18 @@ struct DayProgress: Codable, Hashable {
     var recurringDone: [String] = []  // 这天打了勾的重复任务 id
     var overrides: [String: TaskOverride] = [:]   // 重复任务“只改今天”的改动
 
+    // 只属于当天，跟随原打勾记录一起顺延。重复任务每天独立。
+    var details: [String: TaskDetails] = [:]
+
     init() {}
 
     var isEmpty: Bool { !learn && !leetcode && mostImportant.isEmpty && myNote.isEmpty }
 
-    enum CodingKeys: String, CodingKey { case learn, leetcode, mostImportant, myNote, skipped, carriedTo, redone, extraTasks, recurringDone, overrides, topThing }
+    enum CodingKeys: String, CodingKey { case details, learn, leetcode, mostImportant, myNote, skipped, carriedTo, redone, extraTasks, recurringDone, overrides, topThing }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        details = try c.decodeIfPresent([String: TaskDetails].self, forKey: .details) ?? [:]
         learn = try c.decodeIfPresent(Bool.self, forKey: .learn) ?? false
         leetcode = try c.decodeIfPresent(Bool.self, forKey: .leetcode) ?? false
         // 旧版本字段叫 topThing，读进来兼容
@@ -216,6 +232,7 @@ struct DayProgress: Codable, Hashable {
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        if !details.isEmpty { try c.encode(details, forKey: .details) }
         try c.encode(learn, forKey: .learn)
         try c.encode(leetcode, forKey: .leetcode)
         try c.encode(mostImportant, forKey: .mostImportant)

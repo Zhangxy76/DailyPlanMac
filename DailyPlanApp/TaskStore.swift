@@ -59,16 +59,18 @@ extension PlanStore {
                 if scope == .thisDay {
                     day.overrides[rule.id] = TaskOverride(title: t, duration: d, deleted: false)
                 } else {
+                    let replacementID = TaskID.make()
+                    day.details[replacementID] = day.details.removeValue(forKey: row.id)
                     let wasDone = day.recurringDone.contains(rule.id)
                     day.recurringDone.removeAll { $0 == rule.id }
                     day.overrides[rule.id] = nil
                     Self.endRule(&b, rule.id, before: date)
                     if frequency.type == .once {
-                        day.extraTasks.append(ExtraTask(id: TaskID.make(), title: t, duration: d, done: wasDone))
+                        day.extraTasks.append(ExtraTask(id: replacementID, title: t, duration: d, done: wasDone))
                     } else {
                         let keepAnchor = rule.frequency.type == .everyNDays && frequency.type == .everyNDays
                             && rule.frequency.everyN == frequency.everyN
-                        let new = RecurringTask(id: TaskID.make(), title: t, duration: d, frequency: frequency,
+                        let new = RecurringTask(id: replacementID, title: t, duration: d, frequency: frequency,
                                                 startDate: date,
                                                 anchorDate: keepAnchor ? (rule.anchorDate ?? rule.startDate) : nil)
                         b.recurringTasks.append(new)
@@ -81,8 +83,10 @@ extension PlanStore {
                     day.extraTasks[i].duration = d
                 } else {
                     let wasDone = day.extraTasks[i].done
+                    let replacementID = TaskID.make()
+                    day.details[replacementID] = day.details.removeValue(forKey: row.id)
                     day.extraTasks.remove(at: i)
-                    let new = RecurringTask(id: TaskID.make(), title: t, duration: d, frequency: frequency, startDate: date)
+                    let new = RecurringTask(id: replacementID, title: t, duration: d, frequency: frequency, startDate: date)
                     b.recurringTasks.append(new)
                     if wasDone { day.recurringDone.append(new.id) }
                 }
@@ -106,6 +110,7 @@ extension PlanStore {
             } else {
                 day.extraTasks.removeAll { $0.id == row.id }
             }
+            day.details[row.id] = nil
             b.days[date] = day
         }
     }

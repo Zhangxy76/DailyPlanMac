@@ -35,11 +35,11 @@ struct CheckinCalendar: View {
                 Text("打卡日历").font(.subheadline.bold())
                 Spacer()
                 Text("连续 \(store.streak(plan)) 天 · 累计 \(store.totalCheckins(plan)) 天 · \(String(format: "%g", store.totalHours(plan))) 小时")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
             LazyVGrid(columns: cols, spacing: 4) {
                 ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) {
-                    Text($0).font(.subheadline).foregroundStyle(.secondary)
+                    Text($0).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 ForEach(0..<leadingBlanks, id: \.self) { _ in Color.clear.frame(height: 26) }
                 ForEach(plan.days) { d in
@@ -49,16 +49,17 @@ struct CheckinCalendar: View {
                 }
             }
             HStack(spacing: 10) {
-                legend(AnyView(Circle().fill(Color.accentColor)), "已打卡")
-                legend(AnyView(Circle().fill(Color.orange)), "补打")
-                legend(AnyView(Circle().strokeBorder(Color.secondary, lineWidth: 1.5)), "缺卡")
-                legend(AnyView(Circle().fill(Color.secondary.opacity(0.2))), "还没到")
+                legend(AnyView(RoundedRectangle(cornerRadius: 2).fill(Color.accentColor)), "已打卡")
+                legend(AnyView(RoundedRectangle(cornerRadius: 2).fill(Color.orange)), "补打")
+                legend(AnyView(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.secondary, lineWidth: 1.5)), "缺卡")
+                legend(AnyView(RoundedRectangle(cornerRadius: 2).fill(Color.secondary.opacity(0.2))), "还没到")
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
         }
-        .padding(10)
-        .widgetCard(Color.primary.opacity(0.04))
+        .padding(12)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
     }
 
     /// 第一天前面空几格（周一开头）
@@ -71,22 +72,23 @@ struct CheckinCalendar: View {
     @ViewBuilder private func cell(_ d: PlanDay) -> some View {
         let m = store.mark(plan, d)
         let num = Text("\(d.day)").font(.subheadline.monospacedDigit())
+        let tile = RoundedRectangle(cornerRadius: 5, style: .continuous)
         ZStack {
             switch m {
             case .checked:
-                Circle().fill(Color.accentColor)
-                num.foregroundStyle(.white)
+                tile.fill(Color.accentColor)
+                num.foregroundStyle(.white).fontWeight(.medium)
             case .madeUp:
-                Circle().fill(Color.orange)
-                num.foregroundStyle(.white)
+                tile.fill(Color.orange)
+                num.foregroundStyle(.white).fontWeight(.medium)
             case .missed:
-                Circle().strokeBorder(Color.secondary, lineWidth: 1.5)
+                tile.strokeBorder(Color.secondary.opacity(0.8), lineWidth: 1.5)
                 num.foregroundStyle(.secondary)
             case .today:
-                Circle().strokeBorder(Color.accentColor, lineWidth: 2)
+                tile.strokeBorder(Color.accentColor, lineWidth: 2)
                 num.foregroundStyle(Color.accentColor).fontWeight(.bold)
             case .future:
-                Circle().fill(Color.secondary.opacity(0.18))
+                tile.fill(Color.secondary.opacity(0.14))
                 num.foregroundStyle(.secondary)
             }
         }

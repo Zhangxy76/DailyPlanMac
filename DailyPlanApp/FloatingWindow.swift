@@ -39,10 +39,6 @@ final class WindowSettings: ObservableObject {
         let sys = UserDefaults(suiteName: "com.apple.widgets")?.object(forKey: "widgetAppearance") as? Int ?? 0
         return [0: 1, 1: 2, 2: 3][sys] ?? 1
     }
-    /// 书架顶部显示“今天要做”汇总（所有在学的书的今天）
-    @Published var showTodaySummary: Bool {
-        didSet { UserDefaults.standard.set(showTodaySummary, forKey: "showTodaySummary") }
-    }
     /// 允许 AI / 外部程序通过本机入口操控（MCP 等）
     @Published var allowAPI: Bool {
         didSet { UserDefaults.standard.set(allowAPI, forKey: "allowAPI") }
@@ -77,9 +73,8 @@ final class WindowSettings: ObservableObject {
 
     private init() {
         UserDefaults.standard.register(defaults: ["pinned": true, "desktopMode": false, "showInDock": true,
-                                                  "showTodaySummary": true, "allowAPI": true])
+                                                  "allowAPI": true])
         allowAPI = UserDefaults.standard.bool(forKey: "allowAPI")
-        showTodaySummary = UserDefaults.standard.bool(forKey: "showTodaySummary")
         translucent = UserDefaults.standard.bool(forKey: "translucent")
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
@@ -138,6 +133,16 @@ final class PlanPanel: NSPanel {
     /// 便签窗口：点到文字以外的地方（空白、边框、按钮）就结束打字，光标不再闪
     var endsTypingOnOtherClick = false
 
+    // 仅今天组件提供这个区域，按实际排版计算，避开右侧控制点。
+    weak var todayHandle: NSView?
+
+    func isTodayHandle(_ point: NSPoint) -> Bool {
+        guard let handle = todayHandle, handle.window === self,
+              collapseState?.collapsed != true, !handle.isHiddenOrHasHiddenAncestor else { return false }
+        let rect = handle.convert(handle.bounds, to: nil)
+        return point.x >= 0 && point.x < rect.maxX && point.y >= rect.minY && point.y <= frame.height
+    }
+
     override func sendEvent(_ event: NSEvent) {
         // 按在边上的调大小细条：直接交给细条。不然贴着最边上那 3 点会先被系统拿走，
         // 系统在 App 不是当前在用的时候不调大小，结果要么没反应、要么挪了窗口
@@ -149,7 +154,7 @@ final class PlanPanel: NSPanel {
         // 缩小成一条时：按住这一条就能拖着走；双击放大；右边的放大按钮照常能点
         // 小圆：按住拖着走，点一下（没拖动）就放大
         if event.type == .leftMouseDown, let st = collapseState, st.isCircle {
-            trackCircleDrag(from: event, state: st)
+            trackPanelDrag(from: event) { st.expand() }
             return
         }
         if event.type == .leftMouseDown, let st = collapseState, st.collapsed {
@@ -158,6 +163,12 @@ final class PlanPanel: NSPanel {
                 if event.clickCount >= 2 { st.expand() } else { performDrag(with: event) }
                 return
             }
+        }
+        // Control 点按和右键留给标题的快捷菜单。单击标题不激活应用。
+        if event.type == .leftMouseDown, !event.modifierFlags.contains(.control),
+           isTodayHandle(event.locationInWindow) {
+            trackPanelDrag(from: event)
+            return
         }
         if endsTypingOnOtherClick, event.type == .leftMouseDown,
            let tv = firstResponder as? NSTextView, let cv = contentView {
@@ -172,18 +183,20 @@ final class PlanPanel: NSPanel {
     }
 
     /// 自己跟着鼠标挪窗口：这样能分清“拖动”和“点一下”
-    private func trackCircleDrag(from down: NSEvent, state: PanelState) {
-        let start = NSEvent.mouseLocation
+    private func trackPanelDrag(from down: NSEvent, click: (() -> Void)? = nil) {
+        let start = convertPoint(toScreen: down.locationInWindow)
         let origin = frame.origin
         var moved = false
         while let e = nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            let now = NSEvent.mouseLocation
+            let now = convertPoint(toScreen: e.locationInWindow)
             let dx = now.x - start.x, dy = now.y - start.y
-            if !moved, hypot(dx, dy) > 3 { moved = true }
+            if !moved && hypot(dx, dy) > 3 { moved = true }
             if moved { setFrameOrigin(NSPoint(x: origin.x + dx, y: origin.y + dy)) }
-            if e.type == .leftMouseUp { break }
+            if e.type == .leftMouseUp {
+                if !moved { click?() }
+                return
+            }
         }
-        if !moved { state.expand() }
     }
 
     // 半透明时：不管点没点中，玻璃都按“没被点中”的磨砂样子画。
@@ -255,6 +268,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static private(set) var shared: AppDelegate!
 
     var panel: PlanPanel!
+    private(set) var libraryWindow: NSWindow?
+    private let libraryVisibleKey = "libraryVisible"
+    private let widgetHiddenKey = "todayWidgetHidden"
+
+    @objc func showLibrary() { presentLibrary(activate: true) }
+
+    private func presentLibrary(activate: Bool) {
+        PlanStore.shared.refreshToday()
+        if libraryWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 890, height: 610),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = "每日计划 · 书架"
+            window.isReleasedWhenClosed = false
+            window.isMovableByWindowBackground = true
+            window.delegate = self
+            window.minSize = NSSize(width: 710, height: 490)
+            let host = NSHostingView(rootView: BookshelfWindow()
+                .environmentObject(PlanStore.shared)
+                .environmentObject(WindowSettings.shared))
+            host.sizingOptions = []
+            window.contentView = host
+            if !window.setFrameUsingName("DailyPlanLibrary") { window.center() }
+            window.setFrameAutosaveName("DailyPlanLibrary")
+            libraryWindow = window
+        }
+        if UserDefaults.standard.object(forKey: libraryVisibleKey) as? Bool != true {
+            UserDefaults.standard.set(true, forKey: libraryVisibleKey)
+        }
+        if activate {
+            NSApp.activate(ignoringOtherApps: true)
+            if libraryWindow?.isMiniaturized == true { libraryWindow?.deminiaturize(nil) }
+            libraryWindow?.makeKeyAndOrderFront(nil)
+        } else {
+            libraryWindow?.orderFront(nil)
+        }
+        if panel.isVisible && modeOf(panel) == .normal && panel.frame.intersects(libraryWindow?.frame ?? .zero) {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    func openInLibrary(_ plan: Plan) {
+        let store = PlanStore.shared
+        if store.currentPlanID != plan.id { store.currentPlanID = plan.id }
+        showLibrary()
+        NotificationCenter.default.post(name: .showPlanToday, object: plan.id)
+    }
+
+    func hideWidget() {
+        hiddenForFullScreen.remove(ObjectIdentifier(panel))
+        panel.orderOut(nil)
+        UserDefaults.standard.set(true, forKey: widgetHiddenKey)
+    }
     private var statusItem: NSStatusItem!
     private var bag = Set<AnyCancellable>()
     private var extraWindows: [NSWindow] = []
@@ -262,12 +328,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var bookPanels: [UUID: PlanPanel] = [:]
     /// Today的窗口（和主窗口一样能钉住、贴桌面、半透明）
     private(set) var notePanel: PlanPanel?
-    private(set) var regularNotePanel: PlanPanel?
-    private var allPanels: [PlanPanel] { [panel, notePanel, regularNotePanel].compactMap { $0 } + bookPanels.values }
-    /// Today、便签：用便签自己的显示方式、缩小样式
-    func isNotePanel(_ p: NSWindow) -> Bool { p === notePanel || p === regularNotePanel }
+    private(set) var regularPanels: [String: PlanPanel] = [:]
+    let noteWindowsChanged = PassthroughSubject<Void, Never>()
+    private var allPanels: [PlanPanel] {
+        [panel, notePanel].compactMap { $0 } + Array(regularPanels.values) + Array(bookPanels.values)
+    }
+    func isNotePanel(_ p: NSWindow) -> Bool { p === notePanel || regularPanels.values.contains { $0 === p } }
     func applicationWillTerminate(_ notification: Notification) {
         NoteTextView.flushAll()
+        PlanStore.shared.flushProgress()
+        let store = RegularNoteStore.shared
+        store.retrySave()
     }
     /// 因为别的 App 全屏而临时藏起来的窗口（退出全屏后再放回来；你自己关掉的不在这里，不会被放回来）
     private var hiddenForFullScreen = Set<ObjectIdentifier>()
@@ -287,10 +358,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         BackgroundCursor.enable()
         applyDock(show: false)
         makePanel()
+        if UserDefaults.standard.object(forKey: libraryVisibleKey) as? Bool ?? true {
+            presentLibrary(activate: false)
+        }
         makeStatusItem()
         restoreBookWindows()
         if UserDefaults.standard.bool(forKey: Self.noteOpenKey) { openNoteWindow() }   // 上次开着便签，接着开
-        if UserDefaults.standard.bool(forKey: Self.regularNoteOpenKey) { openRegularNoteWindow() }
+        restoreRegularNotes()
         LocalAPI.shared.start()
 
         // 书被删了 → 关掉它的单独窗口
@@ -360,7 +434,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 .store(in: &bag)
         }
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)
-            .sink { _ in NoteTextView.flushAll() }
+            .sink { _ in
+                NoteTextView.flushAll()
+                PlanStore.shared.flushProgress()
+            }
+            .store(in: &bag)
+        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
+            .sink { _ in PlanStore.shared.flushProgress() }
             .store(in: &bag)
         PlanStore.shared.refreshToday()
         // 等同一轮计划与进度修改完成后，再检查顺延和提醒。
@@ -408,7 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showPanel()
+        showLibrary()
         return true
     }
 
@@ -416,9 +496,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func makePanel() {
         panel = makeFloatingPanel(title: "每日计划", autosave: "DailyPlanPanel", offset: 0,
-                                  root: ContentView())
+                                  root: TodayWidget())
         applyMode()
-        panel.orderFrontRegardless()
+        if !UserDefaults.standard.bool(forKey: widgetHiddenKey) { panel.orderFrontRegardless() }
     }
 
     /// 浮动窗口的公共做法：主窗口和每本书的单独窗口都用它
@@ -519,6 +599,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 打开Today窗口（已经开着就拿到前面来）
     func openNoteWindow() {
         if let p = notePanel {
+            if p.collapseState?.collapsed == true { p.collapseState?.expand() }
             hiddenForFullScreen.remove(ObjectIdentifier(p))
             p.orderFrontRegardless()
             return
@@ -528,6 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                   icon: "note.text", backdrop: .note)
         p.endsTypingOnOtherClick = true
         notePanel = p
+        noteWindowsChanged.send()
         applyMode(to: p)
         p.orderFrontRegardless()
         UserDefaults.standard.set(true, forKey: Self.noteOpenKey)
@@ -547,38 +629,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func closeNoteWindow() {
         guard let p = notePanel else { return }
         notePanel = nil
+        noteWindowsChanged.send()
         disposePanel(p)
         UserDefaults.standard.set(false, forKey: Self.noteOpenKey)
         rebuildMenu()
     }
 
-    // MARK: - 便签窗口（一张，内容一直留着）
+    // MARK: - 普通便签。窗口的开关和位置不写进正文文件。
+    private static let openNotesKey = "openRegularNoteIDs"
+    private weak var managerWindow: NSWindow?
 
-    private static let regularNoteOpenKey = "regularNoteWindowOpen"
-
-    func openRegularNoteWindow() {
-        if let p = regularNotePanel {
-            hiddenForFullScreen.remove(ObjectIdentifier(p))
-            p.orderFrontRegardless()
-            return
+    private func restoreRegularNotes() {
+        let defaults = UserDefaults.standard
+        let ids = defaults.stringArray(forKey: Self.openNotesKey)
+            ?? (defaults.bool(forKey: "regularNoteWindowOpen") ? ["regular"] : [])
+        for id in ids where RegularNoteStore.shared.find(id) != nil {
+            openRegularNoteWindow(id, restoring: true)
         }
-        let p = makeFloatingPanel(title: "便签", autosave: "DailyPlanRegularNote", offset: 376 * 2,
-                                  root: RegularNoteWindowView(), size: WidgetSize.large,
-                                  icon: "note", backdrop: .note)
-        p.endsTypingOnOtherClick = true
-        regularNotePanel = p
-        applyMode(to: p)
-        p.orderFrontRegardless()
-        UserDefaults.standard.set(true, forKey: Self.regularNoteOpenKey)
+    }
+
+    private func syncNoteWindows() {
+        UserDefaults.standard.set(regularPanels.keys.sorted(), forKey: Self.openNotesKey)
+        noteWindowsChanged.send()
         rebuildMenu()
     }
 
-    func closeRegularNoteWindow() {
-        guard let p = regularNotePanel else { return }
-        regularNotePanel = nil
+    func newRegularNote() {
+        guard let note = RegularNoteStore.shared.create() else { showNoteManager(); return }
+        openRegularNoteWindow(note.id)
+        editNote(note)
+    }
+
+    func openRegularNoteWindow(_ id: String, restoring: Bool = false) {
+        guard let note = RegularNoteStore.shared.find(id) else { return }
+        if let p = regularPanels[id] {
+            hiddenForFullScreen.remove(ObjectIdentifier(p))
+            if !restoring, p.collapseState?.collapsed == true { p.collapseState?.expand() }
+            p.orderFrontRegardless()
+            return
+        }
+        let size = WidgetSize.large
+        let p = makeFloatingPanel(title: note.title, autosave: note.frameName, offset: 0,
+                                  root: RegularNoteWindowView(id: id), size: size,
+                                  icon: "note", backdrop: .note)
+        if UserDefaults.standard.string(forKey: "NSWindow Frame " + note.frameName) == nil,
+           let area = NSScreen.main?.visibleFrame {
+            // 只给新窗口选位置，不移动已经摆好的窗口。
+            let cols = max(1, Int(area.width / (size.width + 16)))
+            let rows = max(1, Int(area.height / (size.height + 16)))
+            let used = allPanels.map(\.frame)
+            let slots = cols * rows
+            var origin = area.origin
+            for index in 0..<slots {
+                let slot = (index + 2) % slots
+                origin = NSPoint(x: area.maxX - CGFloat(slot % cols + 1) * (size.width + 16),
+                                 y: area.maxY - CGFloat(slot / cols + 1) * (size.height + 16))
+                if !used.contains(where: { $0.intersects(NSRect(origin: origin, size: size)) }) { break }
+                if index == slots - 1 {
+                    let shift = CGFloat((regularPanels.count + 1) % 8) * 22
+                    origin = NSPoint(x: max(area.minX, area.maxX - size.width - 16 - shift),
+                                     y: max(area.minY, area.maxY - size.height - 16 - shift))
+                }
+            }
+            p.setFrameOrigin(origin)
+        }
+        p.endsTypingOnOtherClick = true
+        regularPanels[id] = p
+        updateNoteTitle(note)
+        applyMode(to: p)
+        if !restoring, p.collapseState?.collapsed == true { p.collapseState?.expand() }
+        p.orderFrontRegardless()
+        if !restoring { syncNoteWindows() }
+    }
+
+    func updateNoteTitle(_ note: RegularNote) {
+        guard let p = regularPanels[note.id] else { return }
+        p.title = note.title
+        p.collapseState?.title = note.title
+        p.collapseState?.noteColor = note.color.tint
+    }
+
+    func closeRegularNoteWindow(_ id: String) {
+        guard let p = regularPanels.removeValue(forKey: id) else { return }
         disposePanel(p)
-        UserDefaults.standard.set(false, forKey: Self.regularNoteOpenKey)
-        rebuildMenu()
+        syncNoteWindows()
+    }
+
+    func closeRegularNotes() {
+        for id in Array(regularPanels.keys) { closeRegularNoteWindow(id) }
+    }
+
+    func showNoteManager() {
+        NoteTextView.flushAll()
+        if let w = managerWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
+            return
+        }
+        openWindow(title: "便签管理", size: NSSize(width: 410, height: 470)) { _ in NoteManager() }
+        managerWindow = extraWindows.last
+        managerWindow?.minSize = NSSize(width: 350, height: 330)
+    }
+
+    func editNote(_ note: RegularNote) {
+        openWindow(title: "便签标题与颜色", size: NSSize(width: 320, height: 164)) { close in
+            NoteProperties(note: note, close: close)
+        }
     }
 
     func closeBookWindow(_ id: UUID) {
@@ -727,20 +883,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
         if show, panel != nil {
             // 切换后系统可能把 App 挪到后台，把窗口叫回来
-            DispatchQueue.main.async { self.showPanel() }
+            DispatchQueue.main.async { self.showLibrary() }
         }
         rebuildMenu()
     }
 
     func togglePanel() {
-        if panel.isVisible && (panel.isKeyWindow || WindowSettings.shared.mode != .normal) {
-            panel.orderOut(nil)
+        if panel.isVisible && panel.collapseState?.collapsed != true {
+            hideWidget()
         } else {
             showPanel()
         }
     }
 
     func showPanel() {
+        if UserDefaults.standard.bool(forKey: widgetHiddenKey) {
+            UserDefaults.standard.set(false, forKey: widgetHiddenKey)
+        }
+        if panel.collapseState?.collapsed == true { panel.collapseState?.expand() }
         hiddenForFullScreen.remove(ObjectIdentifier(panel))   // 全屏时你主动叫出来，就让它显示
         PlanStore.shared.refreshToday()
         NSApp.activate(ignoringOtherApps: true)
@@ -758,13 +918,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let w = notification.object as? NSWindow else { return }
+        if w === libraryWindow { libraryWindow = nil }
+        if w === managerWindow { managerWindow = nil }
         extraWindows.removeAll { $0 === w }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if sender === panel { panel.orderOut(nil); return false }
+        if sender === libraryWindow {
+            UserDefaults.standard.set(false, forKey: libraryVisibleKey)
+            return true
+        }
+        if sender === panel { hideWidget(); return false }
         if sender === notePanel { closeNoteWindow(); return false }
-        if sender === regularNotePanel { closeRegularNoteWindow(); return false }
+        if let id = regularPanels.first(where: { $0.value === sender })?.key {
+            closeRegularNoteWindow(id)
+            return false
+        }
         // 单独的书窗口：真关掉，下次启动不再自动打开
         if let id = bookPanels.first(where: { $0.value === sender })?.key {
             closeBookWindow(id)
@@ -776,7 +945,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - 全屏时藏起来
 
     @objc private func spaceChanged() {
-        for p in allPanels {
+        let windows: [NSWindow] = allPanels.map { $0 as NSWindow }
+        for p in windows {
             let id = ObjectIdentifier(p)
             if FullScreenSpace.isActive(on: p.screen) {
                 if p.isVisible { p.orderOut(nil); hiddenForFullScreen.insert(id) }
@@ -804,15 +974,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func rebuildMenu() {
         menu = NSMenu()
         guard panel != nil else { return }
-        let show = NSMenuItem(title: panel?.isVisible == true ? "隐藏窗口" : "显示窗口",
+        menu.addItem(NSMenuItem(title: "打开书架", action: #selector(showLibrary), keyEquivalent: ""))
+        let show = NSMenuItem(title: panel.isVisible ? "隐藏今天组件" : "显示今天组件",
                               action: #selector(menuToggle), keyEquivalent: "")
         menu.addItem(show)
+        menu.addItem(NSMenuItem(title: "自定义组件标题…", action: #selector(editWidgetTitle), keyEquivalent: ""))
         let note = NSMenuItem(title: "Today", action: #selector(menuNote), keyEquivalent: "")
         note.state = notePanel != nil ? .on : .off
         menu.addItem(note)
-        let regular = NSMenuItem(title: "便签", action: #selector(menuRegularNote), keyEquivalent: "")
-        regular.state = regularNotePanel != nil ? .on : .off
-        menu.addItem(regular)
+        menu.addItem(NSMenuItem(title: "新建普通便签", action: #selector(menuNewNote), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "便签管理…", action: #selector(menuRegularNote), keyEquivalent: ""))
         menu.addItem(.separator())
 
         // 显示：计划、便签分开选（桌面 / 置顶 / 普通）
@@ -879,6 +1050,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @MainActor @objc private func editWidgetTitle() { WidgetTitle.edit() }
     @objc private func menuToggle() { togglePanel() }
     @objc private func menuNote() { notePanel != nil ? closeNoteWindow() : openNoteWindow() }
     @objc private func menuPostpone() {
@@ -901,7 +1073,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             WindowSettings.shared.planMode = m
         }
     }
-    @objc private func menuRegularNote() { regularNotePanel != nil ? closeRegularNoteWindow() : openRegularNoteWindow() }
+    @objc private func menuRegularNote() { showNoteManager() }
+    @objc private func menuNewNote() { newRegularNote() }
     @objc private func menuCollapseStyle(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String else { return }
         if raw.hasPrefix("note:") {
