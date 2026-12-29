@@ -217,16 +217,17 @@ struct TodayWidget: View {
                 .contentShape(Rectangle())
                 .background(TodayHandle())
                 .contextMenu {
-                    Button("自定义标题…") { WidgetTitle.edit() }
                     Menu("添加任务") {
                         if active.isEmpty { Button("新书…", action: PlanActions.openImport) }
                         ForEach(active) { item in Button(item.plan.name) { addTask(item.plan, item.day.date) } }
                     }
+                    Button("打开书架") { AppDelegate.shared.showLibrary() }
+                    Button("自定义标题…") { WidgetTitle.edit() }
                     Toggle("只看重点", isOn: $focus)
                     Toggle("始终显示书名", isOn: $showNames)
                     if small { Button("缩小组件") { AppDelegate.shared.panel.collapseState?.collapse() } }
                     Divider()
-                    AppMenuItems()
+                    AppMenuItems(inWidget: true)
                 }
                 .help("按住拖动，右键修改标题、添加任务或打开书架")
                 if !small {

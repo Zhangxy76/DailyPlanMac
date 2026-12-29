@@ -290,52 +290,52 @@ struct BookCard: View {
 
 /// 窗口里的 App 菜单：菜单栏图标被刘海挡住时也能找到开机启动、桌面模式、退出
 struct AppMenuItems: View {
+    var inWidget = false
     @AppStorage("autoPostponeDefault") private var autoPostponeDefault = false
     @EnvironmentObject var settings: WindowSettings
 
     var body: some View {
-        Button("打开书架") { AppDelegate.shared.showLibrary() }
-        Button("显示今天组件") { AppDelegate.shared.showPanel() }
-        Divider()
-        // 成对的放在一行（横排）：计划 | 便签
-        Section("显示") {
-            ControlGroup {
-                Menu("计划") {
-                    Picker("计划", selection: $settings.planMode) { WindowModePickerItems() }.pickerStyle(.inline)
+        if !inWidget {
+            Button("打开书架") { AppDelegate.shared.showLibrary() }
+            Button("显示今天组件") { AppDelegate.shared.showPanel() }
+            Divider()
+        }
+        Menu("便签") {
+            Button("Today") { AppDelegate.shared.openNoteWindow() }
+            Button("新建普通便签") { AppDelegate.shared.newRegularNote() }
+            Button("便签管理…") { AppDelegate.shared.showNoteManager() }
+            Divider()
+            Menu("便签样式") {
+                Picker("便签样式", selection: $settings.noteStyle) {
+                    ForEach(NoteStyle.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
-                Menu("便签") {
-                    Picker("便签", selection: $settings.noteMode) { WindowModePickerItems() }.pickerStyle(.inline)
-                }
+                .pickerStyle(.inline)
             }
         }
-        Section("便签") {
-            ControlGroup {
-                Button("Today") { AppDelegate.shared.openNoteWindow() }
-                Button("新建普通便签") { AppDelegate.shared.newRegularNote() }
-                Button("便签管理") { AppDelegate.shared.showNoteManager() }
-            }
-        }
-        WidgetSizeMenu()
-        Section("缩小样式") {
-            ControlGroup {
-                Menu("计划") {
-                    Picker("计划的", selection: $settings.collapseStyle) {
-                        ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
-                    }.pickerStyle(.inline)
-                }
-                Menu("便签") {
-                    Picker("便签的", selection: $settings.noteCollapseStyle) {
-                        ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
-                    }.pickerStyle(.inline)
-                }
-            }
-        }
-        Section("背景") {
+        Menu("外观与窗口") {
             Toggle("半透明（像桌面小组件）", isOn: $settings.translucent)
+            WidgetSizeMenu()
+            Divider()
+            Menu("计划显示") {
+                Picker("计划显示", selection: $settings.planMode) { WindowModePickerItems() }.pickerStyle(.inline)
+            }
+            Menu("便签显示") {
+                Picker("便签显示", selection: $settings.noteMode) { WindowModePickerItems() }.pickerStyle(.inline)
+            }
+            Divider()
+            Menu("计划缩小") {
+                Picker("计划缩小", selection: $settings.collapseStyle) {
+                    ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+                }.pickerStyle(.inline)
+            }
+            Menu("便签缩小") {
+                Picker("便签缩小", selection: $settings.noteCollapseStyle) {
+                    ForEach(CollapseStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+                }.pickerStyle(.inline)
+            }
         }
-        Divider()
         TimerMenu()
-        Menu("更多") {
+        Menu("更多设置") {
             Toggle("自动顺延（全部计划及新书）", isOn: Binding(
                 get: { autoPostponeDefault },
                 set: { PlanStore.shared.setAutoPostponeForAll($0) }))

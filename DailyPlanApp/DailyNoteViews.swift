@@ -6,32 +6,53 @@ struct DailyNoteWindowView: View {
     @EnvironmentObject var settings: WindowSettings
     var body: some View {
         DailyNoteView(onClose: { AppDelegate.shared.closeNoteWindow() })
-            .padding(.top, 12)     // 没有标题栏，顶部多留点，避开大圆角
             .frame(minWidth: WidgetSize.small.width, minHeight: WidgetSize.small.height)   // 不写死：最小就是小号小组件
-            .background(WindowBackground())
+            .background {
+                if settings.noteStyle == .widget { WindowBackground() }
+            }
     }
 }
 
 struct DailyNoteView: View {
     var onClose: (() -> Void)? = nil
+    @EnvironmentObject private var settings: WindowSettings
     @State private var today = PlanStore.shared.today
+    @State private var hovering = false
     @ObservedObject private var notes = DailyNoteStore.shared
     @StateObject private var editor = NoteEditorController()
 
+    private var style: NoteStyle { settings.noteStyle }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             header
-            if let c = notes.pendingCarryOver(today: today) {
-                CarryOverCard(from: c.date, items: c.items, today: today)
+            Rectangle().fill(headerLine).frame(height: 1)
+            VStack(alignment: .leading, spacing: 6) {
+                if let c = notes.pendingCarryOver(today: today) {
+                    CarryOverCard(from: c.date, items: c.items, today: today)
+                }
+                NoteEditor(controller: editor, date: today)
+                    .frame(maxHeight: .infinity)
             }
-            FormatBar(editor: editor)
-            NoteEditor(controller: editor, date: today)
-                .frame(maxHeight: .infinity)
-                .padding(6)
-                .widgetCard(Color.primary.opacity(0.04))
+            .padding(.horizontal, style == .widget ? 14 : 12)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+            if style != .darkTop || hovering {
+                Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
+                FormatBar(editor: editor)
+                    .padding(.horizontal, style == .widget ? 14 : 12)
+                    .padding(.vertical, 5)
+                    .padding(.bottom, style == .widget ? 4 : 0)
+            }
         }
-        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(paperBg, in: Rectangle())
+        .overlay {
+            if style == .darkTop && !settings.translucent {
+                Rectangle().strokeBorder(Color.black.opacity(0.22), lineWidth: 1)
+            }
+        }
+        .onHover { hovering = $0 }
         .onReceive(PlanStore.shared.$today.removeDuplicates()) { date in
             if today != date { today = date }
         }
@@ -39,40 +60,92 @@ struct DailyNoteView: View {
         .onChange(of: today) { _, t in notes.prune(today: t) }      // 过了零点换成新的一张
     }
 
+    private var paperBg: Color {
+        let alpha: Double = settings.translucent ? 0.90 : 1.0
+        switch style {
+        case .darkTop:
+            return Color(white: 0.93).opacity(alpha)
+        case .sticky:
+            return Color(red: 0.99, green: 0.94, blue: 0.62).opacity(alpha)
+        case .widget:
+            return .clear
+        }
+    }
+
+    private var headerBg: Color {
+        let alpha: Double = settings.translucent ? 0.92 : 1.0
+        switch style {
+        case .darkTop:
+            return Color(white: 0.22).opacity(alpha)
+        case .sticky:
+            return Color(red: 0.97, green: 0.90, blue: 0.48).opacity(alpha)
+        case .widget:
+            return Color.primary.opacity(0.05)
+        }
+    }
+
+    private var headerLine: Color {
+        switch style {
+        case .darkTop: return Color.black.opacity(0.28)
+        case .sticky: return Color.black.opacity(0.10)
+        case .widget: return Color.primary.opacity(0.10)
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 6) {
-            Text("Today").font(.headline)
+            HStack(spacing: 6) {
+                Text("Today").font(.system(size: 12.5, weight: .bold))
+                Text(DateUtil.short(today)).font(.caption.monospacedDigit()).opacity(0.75)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 24)
+            .contentShape(Rectangle())
+            .background(PanelDragHandle())
             Button { AppDelegate.shared.newRegularNote() } label: { Image(systemName: "plus") }
                 .help("新建普通便签")
             Button { AppDelegate.shared.showNoteManager() } label: { Image(systemName: "list.bullet") }
                 .help("便签管理")
-            Spacer()
             if onClose != nil {
                 CollapseButton()
-                NoteModeMenu().padding(.leading, 4)
+                NoteModeMenu(tint: style == .darkTop ? .white : .primary).padding(.leading, 2)
             }
             if let onClose {
                 Button(action: onClose) { Image(systemName: "xmark") }
-                    .padding(.leading, 6)
+                    .padding(.leading, 2)
                     .help("关掉便签（写的内容都在，设置 → 便签 → Today再打开）")
             }
         }
+        .font(.system(size: 12))
+        .foregroundStyle(style == .darkTop ? Color.white : Color.primary)
+        .tint(style == .darkTop ? Color.white : Color.primary)
         .buttonStyle(.borderless)
+        .padding(.horizontal, style == .widget ? 16 : 12)
+        .padding(.top, style == .widget ? 10 : 5)
+        .padding(.bottom, 5)
+        .background(headerBg, in: Rectangle())
     }
 }
 
 /// 便签的显示方式（桌面 / 置顶 / 普通）：和计划窗口分开选，Today和便签一起
 struct NoteModeMenu: View {
     @EnvironmentObject var settings: WindowSettings
+    var tint: Color = .primary
 
     var body: some View {
         Menu {
             Picker("便签显示", selection: $settings.noteMode) { WindowModePickerItems() }
                 .pickerStyle(.inline)
             Divider()
+            Picker("便签样式", selection: $settings.noteStyle) {
+                ForEach(NoteStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Divider()
             WidgetSizeMenu()
         } label: {
             Image(systemName: icon)
+                .foregroundStyle(tint)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -153,14 +226,11 @@ struct FormatBar: View {
     private func item(_ name: String, _ icon: String, _ kind: NoteLineKind) -> some View {
         let on = editor.currentKind.sameFormat(as: kind)
         return Button { editor.apply(kind) } label: {
-            HStack(spacing: 3) {
-                Image(systemName: icon)
-                Text(name)
-            }
-            .font(.subheadline)
-            .padding(.horizontal, 6)
-            .frame(height: 22)
-            .background(on ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? Color.accentColor : .secondary)
+                .frame(width: 26, height: 22)
+                .background(on ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 4))
         }
         .help(name + "（作用在光标所在的行，或选中的几行）")
     }

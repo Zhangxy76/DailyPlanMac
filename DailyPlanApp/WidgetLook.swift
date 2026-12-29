@@ -54,6 +54,7 @@ enum PanelFamily {
 
 private struct PanelFamilyKey: EnvironmentKey { static let defaultValue = PanelFamily.large }
 private struct WidgetRecededKey: EnvironmentKey { static let defaultValue = false }
+private struct IsNotePanelKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var panelFamily: PanelFamily {
         get { self[PanelFamilyKey.self] }
@@ -63,6 +64,10 @@ extension EnvironmentValues {
     var widgetReceded: Bool {
         get { self[WidgetRecededKey.self] }
         set { self[WidgetRecededKey.self] = newValue }
+    }
+    var isNotePanel: Bool {
+        get { self[IsNotePanelKey.self] }
+        set { self[IsNotePanelKey.self] = newValue }
     }
 }
 
@@ -75,15 +80,17 @@ extension EnvironmentValues {
 struct WidgetContainer: ViewModifier {
     @EnvironmentObject var settings: WindowSettings
     @Environment(\.widgetReceded) private var receded
+    @Environment(\.isNotePanel) private var isNote
 
     func body(content: Content) -> some View {
         let ink = WidgetInk(receded: receded)
+        let radius: CGFloat = (isNote && settings.noteStyle != .widget) ? 0 : WidgetSize.cornerRadius
         GeometryReader { geo in
             let styled = content
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                 .environment(\.panelFamily, PanelFamily(geo.size))
-                .containerShape(RoundedRectangle(cornerRadius: WidgetSize.cornerRadius, style: .continuous))
-            if settings.translucent {
+                .containerShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            if settings.translucent && !(isNote && settings.noteStyle != .widget) {
                 styled.foregroundStyle(ink.primary, ink.secondary, ink.tertiary)
             } else {
                 styled
@@ -121,4 +128,19 @@ private struct WidgetCard<S: ShapeStyle>: ViewModifier {
             if !receded { ContainerRelativeShape().fill(style) }
         }
     }
+}
+
+/// 浮动窗口的可拖拽空白区（不拦截点击，仅由 PlanPanel 在非按钮区域触发窗口拖动）
+struct PanelDragHandle: NSViewRepresentable {
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            (window as? PlanPanel)?.addDragHandle(self)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ nsView: Marker, context: Context) {}
 }

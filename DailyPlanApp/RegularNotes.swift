@@ -134,6 +134,33 @@ final class RegularNoteStore: ObservableObject, NoteBacking {
         return true
     }
 
+    func setColor(_ ids: Set<String>, color: NoteColor) -> [RegularNote] {
+        guard !ids.isEmpty else { return [] }
+        var updated = notes
+        var changed: [RegularNote] = []
+        for i in updated.indices where ids.contains(updated[i].id) {
+            if updated[i].color != color {
+                updated[i].color = color
+                changed.append(updated[i])
+            }
+        }
+        guard !changed.isEmpty, write(updated) else { return [] }
+        return changed
+    }
+
+    func delete(_ ids: Set<String>) -> [String] {
+        guard !ids.isEmpty else { return [] }
+        if ids.count == 1, let only = ids.first {
+            return delete(only) ? [only] : []
+        }
+        let targets = notes.filter { ids.contains($0.id) }.map(\.id)
+        guard !targets.isEmpty else { return [] }
+        let updated = notes.filter { !ids.contains($0.id) }
+        guard write(updated) else { return [] }
+        removed = nil
+        return targets
+    }
+
     func undoDelete() -> RegularNote? {
         guard let removed else { return nil }
         var updated = notes

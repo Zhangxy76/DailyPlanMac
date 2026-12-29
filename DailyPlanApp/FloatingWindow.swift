@@ -3,6 +3,20 @@ import SwiftUI
 import ServiceManagement
 import Combine
 
+enum NoteStyle: String, CaseIterable {
+    case darkTop   // 深顶白纸：直角 + 深炭灰窄顶条 + 浅灰白纸面
+    case sticky    // 彩色便利贴：直角 + 暖彩纸面 + 顶条
+    case widget    // 桌面小组件：28pt 大圆角 + 毛玻璃风格
+
+    var name: String {
+        switch self {
+        case .darkTop: return "深顶白纸"
+        case .sticky: return "彩色便利贴"
+        case .widget: return "桌面小组件"
+        }
+    }
+}
+
 /// 窗口模式
 enum WindowMode: String, CaseIterable {
     case desktop   // 桌面：贴在桌面背景上，被别的窗口盖住
@@ -58,6 +72,10 @@ final class WindowSettings: ObservableObject {
     @Published var noteCollapseStyle: CollapseStyle {
         didSet { UserDefaults.standard.set(noteCollapseStyle.rawValue, forKey: "noteCollapseStyle"); changed.send() }
     }
+    /// 便签样式：经典便利贴 / 极简悬浮 / 桌面小组件
+    @Published var noteStyle: NoteStyle {
+        didSet { UserDefaults.standard.set(noteStyle.rawValue, forKey: "noteStyle"); changed.send() }
+    }
     let changed = PassthroughSubject<Void, Never>()
     let dockChanged = PassthroughSubject<Void, Never>()
 
@@ -83,6 +101,8 @@ final class WindowSettings: ObservableObject {
         collapseStyle = planStyle
         // 以前只有一个设置：便签先沿用它
         noteCollapseStyle = CollapseStyle(rawValue: UserDefaults.standard.string(forKey: "noteCollapseStyle") ?? "") ?? planStyle
+        let rawStyle = UserDefaults.standard.string(forKey: "noteStyle") ?? ""
+        noteStyle = NoteStyle(rawValue: rawStyle) ?? (rawStyle == "classic" ? .sticky : .darkTop)
         // 第一次用便签：跟计划窗口当时的固定方式一样，之后各管各的
         let pinnedNow = UserDefaults.standard.bool(forKey: "pinned"), deskNow = UserDefaults.standard.bool(forKey: "desktopMode")
         noteMode = WindowMode(rawValue: UserDefaults.standard.string(forKey: "noteWindowMode") ?? "")
@@ -123,6 +143,7 @@ enum LoginItem {
 final class PlanPanel: NSPanel {
     /// 这个窗口用哪套底色（计划书 / 便签，见 WidgetLook.swift）
     var backdrop = Backdrop.plan
+    var isNote = false
     override var canBecomeKey: Bool { true }
     /// 半透明（小组件样式）时不当“主窗口”：一变成当前窗口，系统就把玻璃切成全透的样子
     override var canBecomeMain: Bool { !WindowSettings.shared.translucent }
@@ -135,12 +156,29 @@ final class PlanPanel: NSPanel {
 
     // 仅今天组件提供这个区域，按实际排版计算，避开右侧控制点。
     weak var todayHandle: NSView?
+    private struct WeakView { weak var view: NSView? }
+    private var dragHandles: [WeakView] = []
+
+    func addDragHandle(_ view: NSView) {
+        dragHandles.removeAll { $0.view == nil || $0.view === view }
+        dragHandles.append(WeakView(view: view))
+    }
 
     func isTodayHandle(_ point: NSPoint) -> Bool {
         guard let handle = todayHandle, handle.window === self,
               collapseState?.collapsed != true, !handle.isHiddenOrHasHiddenAncestor else { return false }
         let rect = handle.convert(handle.bounds, to: nil)
         return point.x >= 0 && point.x < rect.maxX && point.y >= rect.minY && point.y <= frame.height
+    }
+
+    private func isDragHandle(_ point: NSPoint) -> Bool {
+        guard collapseState?.collapsed != true else { return false }
+        if isTodayHandle(point) { return true }
+        dragHandles.removeAll { $0.view == nil }
+        return dragHandles.contains { entry in
+            guard let v = entry.view, v.window === self, !v.isHiddenOrHasHiddenAncestor else { return false }
+            return v.convert(v.bounds, to: nil).contains(point)
+        }
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -166,7 +204,7 @@ final class PlanPanel: NSPanel {
         }
         // Control 点按和右键留给标题的快捷菜单。单击标题不激活应用。
         if event.type == .leftMouseDown, !event.modifierFlags.contains(.control),
-           isTodayHandle(event.locationInWindow) {
+           isDragHandle(event.locationInWindow) {
             trackPanelDrag(from: event)
             return
         }
@@ -205,6 +243,14 @@ final class PlanPanel: NSPanel {
     @objc func _hasActiveAppearance() -> Bool { lookAnswer("_hasActiveAppearance") }
 
     /// 没窗框时窗口外形的圆角（0 = 系统默认）。系统按这个外形画阴影、做背后的模糊，
+    /// 便签直角模式：不用系统或小组件的圆角遮罩
+    var squareCorners = false {
+        didSet {
+            guard squareCorners != oldValue else { return }
+            refreshShape()
+        }
+    }
+
     /// 不设的话系统用自己的小圆角，和玻璃的大圆角对不上，四角会多出一圈深色的边
     var shapeRadius: CGFloat = 0 {
         didSet {
@@ -220,6 +266,16 @@ final class PlanPanel: NSPanel {
         invalidateShadow()
     }
     @objc func _cornerMask() -> NSImage? {
+        if squareCorners && collapseState?.collapsed != true && collapseState?.isCircle != true {
+            let img = NSImage(size: NSSize(width: 3, height: 3), flipped: false) { rect in
+                NSColor.black.setFill()
+                rect.fill()
+                return true
+            }
+            img.capInsets = NSEdgeInsets(top: 1, left: 1, bottom: 1, right: 1)
+            img.resizingMode = .stretch
+            return img
+        }
         guard shapeRadius > 0 else {
             let sel = NSSelectorFromString("_cornerMask")
             guard let m = class_getInstanceMethod(NSPanel.self, sel) else { return nil }
@@ -333,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var allPanels: [PlanPanel] {
         [panel, notePanel].compactMap { $0 } + Array(regularPanels.values) + Array(bookPanels.values)
     }
-    func isNotePanel(_ p: NSWindow) -> Bool { p === notePanel || regularPanels.values.contains { $0 === p } }
+    func isNotePanel(_ p: NSWindow) -> Bool { (p as? PlanPanel)?.isNote == true || p === notePanel || regularPanels.values.contains { $0 === p } }
     func applicationWillTerminate(_ notification: Notification) {
         NoteTextView.flushAll()
         PlanStore.shared.flushProgress()
@@ -506,7 +562,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                             size: NSSize = WidgetSize.large,
                                             icon: String = "calendar",
                                             minSize: NSSize = WidgetSize.small,
-                                            backdrop: Backdrop = .plan) -> PlanPanel {
+                                            backdrop: Backdrop = .plan,
+                                            isNote: Bool = false) -> PlanPanel {
         let p = PlanPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: Self.panelMask,
@@ -517,6 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.isReleasedWhenClosed = false
         p.minSize = minSize
         p.backdrop = backdrop            // 最底层的玻璃底色也用这个窗口自己的那套（计划书 / 便签分开）
+        p.isNote = isNote
         p.delegate = self
         // 能缩小成一条（钉在最前面时不挡东西）
         let state = PanelState(title: title, icon: icon, autosave: autosave, normalMinSize: minSize)
@@ -540,6 +598,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let host = NSHostingView(
             rootView: CollapsibleRoot(state: state, content: root)
                 .environment(\.backdrop, backdrop)
+                .environment(\.isNotePanel, isNote)
                 .environmentObject(PlanStore.shared)
                 .environmentObject(WindowSettings.shared))
         host.sizingOptions = []          // 窗口大小自己管（缩小成一条时不被里面内容的最小高度撑开）
@@ -606,7 +665,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let p = makeFloatingPanel(title: "Today", autosave: "DailyPlanNote", offset: 376,
                                   root: DailyNoteWindowView(), size: WidgetSize.large,
-                                  icon: "note.text", backdrop: .note)
+                                  icon: "note.text", backdrop: .note, isNote: true)
         p.endsTypingOnOtherClick = true
         notePanel = p
         noteWindowsChanged.send()
@@ -671,7 +730,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let size = WidgetSize.large
         let p = makeFloatingPanel(title: note.title, autosave: note.frameName, offset: 0,
                                   root: RegularNoteWindowView(id: id), size: size,
-                                  icon: "note", backdrop: .note)
+                                  icon: "note", backdrop: .note, isNote: true)
         if UserDefaults.standard.string(forKey: "NSWindow Frame " + note.frameName) == nil,
            let area = NSScreen.main?.visibleFrame {
             // 只给新窗口选位置，不移动已经摆好的窗口。
@@ -804,10 +863,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 不然缩小时边上被算成“能挪窗口”，放大后系统还按旧的算，按在边上就去挪窗口了，调不了大小
         let collapsedNow = p.collapseState?.collapsed == true
         for v in p.contentView?.subviews ?? [] where v is ResizeHandle { v.isHidden = collapsedNow }
+        let squareNote = isNotePanel(p) && WindowSettings.shared.noteStyle != .widget
+        let isSquarePaper = squareNote && !collapsedNow && !circle
+        let useGlass = on && !isSquarePaper
+        p.squareCorners = isSquarePaper
+        let normalRadius: CGFloat = isSquarePaper ? 0 : WidgetSize.cornerRadius
         // 缩成一条时圆角不能超过一半高度，不然两头会变尖
-        let radius: CGFloat = circle ? PanelState.circleSize / 2 : collapsedNow ? PanelState.barHeight / 2 : WidgetSize.cornerRadius
+        let radius: CGFloat = circle ? PanelState.circleSize / 2 : collapsedNow ? PanelState.barHeight / 2 : normalRadius
         // 贴在桌面的半透明窗口不要投影：系统桌面小组件没有投影，有投影会沿着圆角画出一圈硬的深色细边
-        p.hasShadow = !on
+        p.hasShadow = !useGlass
         // 小组件样式：只有点到输入框才接收键盘；点按钮、打勾、拖动都不会变成当前窗口，玻璃保持小组件的样子
         p.becomesKeyOnlyIfNeeded = on
         if on, p.isKeyWindow { p.resignKey() }
@@ -816,12 +880,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.backgroundColor = .clear
         p.contentView?.wantsLayer = true
         p.contentView?.layer?.cornerCurve = circle ? .circular : .continuous
-        p.contentView?.layer?.cornerRadius = !on && !circle ? radius : 0
-        p.contentView?.layer?.masksToBounds = !on && !circle
-        // 半透明窗口统一用浅色文字，底色仍按系统外观区分昼夜。
-        p.appearance = on && !dark ? NSAppearance(named: .darkAqua) : nil
+        p.contentView?.layer?.cornerRadius = !useGlass && !circle ? radius : 0
+        p.contentView?.layer?.masksToBounds = !useGlass && !circle
+        // 纸面便签（深顶白纸 / 彩色便利贴）固定浅色外观配深色字；小组件风格跟随玻璃规则
+        p.appearance = isSquarePaper ? NSAppearance(named: .aqua) : (useGlass && !dark ? NSAppearance(named: .darkAqua) : nil)
         if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
-            glass.isHidden = !on
+            glass.isHidden = !useGlass
             let tint = p.backdrop.tint(dark: dark)
             p.shapeRadius = radius
             p.refreshShape()
@@ -831,8 +895,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return (g.value(forKey: "_variant") as? Int) == 15
             }()
             let tintView = p.contentView?.subviews.first { $0.identifier == Self.tintID }
-            tintView?.isHidden = !(on && ownBlur)
-            if on && ownBlur {
+            tintView?.isHidden = !(useGlass && ownBlur)
+            if useGlass && ownBlur {
                 // 亮边用系统玻璃，底色和模糊自己来（模糊轻一点，跟桌面小组件一样能看出后面的东西）
                 if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
                     g.tintColor = nil
@@ -842,17 +906,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 tintView?.layer?.cornerCurve = circle ? .circular : .continuous
                 tintView?.layer?.backgroundColor = p.backdrop.blurBase(tint).cgColor
                 WindowBlur.set(p, radius: p.backdrop.blurRadius(dark: dark))
-            } else if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
-                g.tintColor = tint
-                g.cornerRadius = radius
-            } else {
-                glass.wantsLayer = true
-                glass.layer?.backgroundColor = tint.cgColor
-                glass.layer?.cornerRadius = radius
-                glass.layer?.cornerCurve = circle ? .circular : .continuous
+            } else if useGlass {
+                if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView {
+                    g.tintColor = tint
+                    g.cornerRadius = radius
+                } else {
+                    glass.wantsLayer = true
+                    glass.layer?.backgroundColor = tint.cgColor
+                    glass.layer?.cornerRadius = radius
+                    glass.layer?.cornerCurve = circle ? .circular : .continuous
+                }
             }
         }
-        if !on { WindowBlur.set(p, radius: 0) }
+        if !useGlass { WindowBlur.set(p, radius: 0) }
         p.invalidateShadow()
     }
 
