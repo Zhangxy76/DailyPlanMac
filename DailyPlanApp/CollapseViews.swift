@@ -6,9 +6,9 @@ import AppKit
 /// 缩小成什么样
 enum CollapseStyle: String, CaseIterable {
     case bar      // 一条标签栏：图标 + 名字
-    case circle   // 一个小圆：只有图标
+    case circle   // 屏幕角落小图标：不占地方、不暴露清单内容
 
-    var name: String { self == .bar ? "标签栏（一条）" : "小圆" }
+    var name: String { self == .bar ? "标签栏（一条）" : "小图标（屏幕角落）" }
 }
 
 /// 一个浮动窗口的缩小状态
@@ -17,8 +17,21 @@ final class PanelState: ObservableObject {
     var receded = false {
         didSet { if oldValue != receded { onShapeChange?() } }
     }
+    struct MorphStage {
+        let stageSize: CGSize
+        let fromRect: CGRect       // SwiftUI 坐标（左上角原点）
+        let toRect: CGRect         // SwiftUI 坐标（左上角原点）
+        let fromRadius: CGFloat
+        let toRadius: CGFloat
+        let collapsing: Bool
+        let targetShape: CollapseStyle
+        let frozenSize: CGSize
+    }
+
+    @Published private(set) var morph: MorphStage?
+    @Published private(set) var morphPhase = false
     @Published var collapsed = false {
-        didSet { if oldValue != collapsed { onShapeChange?() } }      // 窗口外框、调大小的细条跟着换
+        didSet { if oldValue != collapsed && morph == nil { onShapeChange?() } }
     }
     /// 现在缩成的样子（缩小时按设置定；设置改了会跟着换）
     @Published private(set) var shape: CollapseStyle = .bar
@@ -30,9 +43,11 @@ final class PanelState: ObservableObject {
     weak var panel: PlanPanel?
     /// 变成小圆 / 变回来时，窗口外框要跟着换（由窗口那边设置）
     var onShapeChange: (() -> Void)?
+    private var morphGeneration = 0
+    private var lastExpandedFrame: NSRect?
 
     static let barHeight: CGFloat = 40
-    static let circleSize: CGFloat = 52
+    static let circleSize: CGFloat = 42
 
     var isCircle: Bool { collapsed && shape == .circle }
 
@@ -65,7 +80,8 @@ final class PanelState: ObservableObject {
     func toggle() { collapsed ? expand() : collapse() }
 
     /// 缩小后的窗口位置。
-    /// 一条：上边、左右不动，往上收。小圆：放在原来窗口的右上角（缩小按钮那里）。
+    /// 一条：上边、左右不动，往上收。
+    /// 小图标：自动收起到当前所在屏幕最近的角落（留 18pt 边距），共享屏幕时不占地方、不暴露内容。
     /// current：已经缩小、只是换样子时，现在的那一条 / 小圆
     private func collapsedFrame(from f: NSRect, current: CollapseStyle?) -> NSRect {
         switch shape {
@@ -78,6 +94,14 @@ final class PanelState: ObservableObject {
             return NSRect(x: f.minX, y: f.maxY - Self.barHeight, width: f.width, height: Self.barHeight)
         case .circle:
             let d = Self.circleSize
+            if current == nil, let v = (panel?.screen ?? NSScreen.main)?.visibleFrame {
+                let margin: CGFloat = 18
+                let nearRight = abs(v.maxX - f.midX) <= abs(f.midX - v.minX)
+                let nearTop = abs(v.maxY - f.midY) <= abs(f.midY - v.minY)
+                let x = nearRight ? v.maxX - d - margin : v.minX + margin
+                let y = nearTop ? v.maxY - d - margin : v.minY + margin
+                return NSRect(x: x, y: y, width: d, height: d)
+            }
             let inset: CGFloat = current == nil ? 8 : 0
             return NSRect(x: f.maxX - d - inset, y: f.maxY - d - inset, width: d, height: d)
         }
@@ -98,24 +122,81 @@ final class PanelState: ObservableObject {
         }
     }
 
+    private static func localSwiftUIRect(_ rect: NSRect, in union: NSRect) -> CGRect {
+        CGRect(
+            x: rect.minX - union.minX,
+            y: union.maxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
+    }
+
     func collapse() {
-        guard let p = panel, !collapsed else { return }
-        UserDefaults.standard.set(NSStringFromRect(p.frame), forKey: key)
+        guard let p = panel, !collapsed, morph == nil else { return }
+        let from = p.frame
+        lastExpandedFrame = from
+        UserDefaults.standard.set(NSStringFromRect(from), forKey: key)
         p.makeFirstResponder(nil)
-        let f = p.frame
-        collapsed = true
-        shape = wantedStyle
-        p.minSize = .zero
-        p.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        if shape == .circle {
-            // 换成没有窗框的样子后直接变成小圆（方窗框缩小的动画会露出方角）
-            onShapeChange?()
-            p.setFrame(collapsedFrame(from: f, current: nil), display: true)
-            onShapeChange?()
-        } else {
-            p.setFrame(collapsedFrame(from: f, current: nil), display: true, animate: true)
+
+        let targetShape = wantedStyle
+        let fromRadius = p.squareCorners ? 0 : WidgetSize.cornerRadius
+        let toRadius: CGFloat = targetShape == .circle ? Self.circleSize / 2 : Self.barHeight / 2
+        shape = targetShape
+        let to = collapsedFrame(from: from, current: nil)
+        let union = from.union(to).insetBy(dx: -8, dy: -8)
+
+        let stage = MorphStage(
+            stageSize: union.size,
+            fromRect: Self.localSwiftUIRect(from, in: union),
+            toRect: Self.localSwiftUIRect(to, in: union),
+            fromRadius: fromRadius,
+            toRadius: toRadius,
+            collapsing: true,
+            targetShape: targetShape,
+            frozenSize: from.size
+        )
+
+        morphGeneration += 1
+        let gen = morphGeneration
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var initTx = Transaction()
+        initTx.disablesAnimations = true
+        withTransaction(initTx) {
+            morphPhase = false
+            morph = stage
         }
-        lockSize(p)
+        p.enterMorphStage(union: union)
+        p.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.commit()
+
+        let animDuration = 0.30
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+            guard let self, self.morphGeneration == gen else { return }
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: animDuration)) {
+                self.morphPhase = true
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + animDuration + 0.03) { [weak self, weak p] in
+            guard let self, let p, self.morphGeneration == gen else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                self.collapsed = true
+                self.morph = nil
+                self.morphPhase = false
+            }
+            p.isMorphing = false
+            p.setFrame(to, display: false)
+            self.lockSize(p)
+            self.onShapeChange?()
+            p.contentView?.layoutSubtreeIfNeeded()
+            p.displayIfNeeded()
+            CATransaction.commit()
+        }
     }
 
     /// 缩小着的时候在设置里换了样子：一条 ↔ 小圆 直接换过去
@@ -150,24 +231,79 @@ final class PanelState: ObservableObject {
     }
 
     func expand() {
-        guard let p = panel, collapsed else { return }
-        let size = savedFrame?.size ?? NSSize(width: max(p.frame.width, 320), height: 520)
+        guard let p = panel, collapsed, morph == nil else { return }
+        let saved = lastExpandedFrame ?? savedFrame
+        let size = saved?.size ?? WidgetSize.large
+        lastExpandedFrame = nil
         UserDefaults.standard.removeObject(forKey: key)
-        p.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        p.minSize = normalMinSize
-        // 从现在的位置往下展开：一条是左边对齐，小圆是右上角对齐；放不下就挪进屏幕
-        let cur = p.frame
+
+        let from = p.frame
         let wasCircle = shape == .circle
-        let x = wasCircle ? cur.maxX + 8 - size.width : cur.minX
-        let top = wasCircle ? cur.maxY + 8 : cur.maxY
-        let f = expandedFrame(size: size, x: x, top: top, panel: p)
-        collapsed = false
-        if wasCircle {
-            onShapeChange?()                  // 先换回原来的窗框
-            p.setFrame(f, display: true)
-            onShapeChange?()
+        let fromRadius: CGFloat = wasCircle ? Self.circleSize / 2 : Self.barHeight / 2
+        let target: NSRect
+        if wasCircle, let saved {
+            target = expandedFrame(size: saved.size, x: saved.minX, top: saved.maxY, panel: p)
         } else {
-            p.setFrame(f, display: true, animate: true)
+            let x = wasCircle ? from.maxX + 8 - size.width : from.minX
+            let top = wasCircle ? from.maxY + 8 : from.maxY
+            target = expandedFrame(size: size, x: x, top: top, panel: p)
+        }
+        let targetIsSquareNote = p.isNote && WindowSettings.shared.noteStyle != .widget
+        let toRadius: CGFloat = targetIsSquareNote ? 0 : WidgetSize.cornerRadius
+        let union = from.union(target).insetBy(dx: -8, dy: -8)
+
+        let stage = MorphStage(
+            stageSize: union.size,
+            fromRect: Self.localSwiftUIRect(from, in: union),
+            toRect: Self.localSwiftUIRect(target, in: union),
+            fromRadius: fromRadius,
+            toRadius: toRadius,
+            collapsing: false,
+            targetShape: shape,
+            frozenSize: target.size
+        )
+
+        morphGeneration += 1
+        let gen = morphGeneration
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var initTx = Transaction()
+        initTx.disablesAnimations = true
+        withTransaction(initTx) {
+            morphPhase = false
+            morph = stage
+        }
+        p.enterMorphStage(union: union)
+        p.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.commit()
+
+        let animDuration = 0.30
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+            guard let self, self.morphGeneration == gen else { return }
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: animDuration)) {
+                self.morphPhase = true
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + animDuration + 0.03) { [weak self, weak p] in
+            guard let self, let p, self.morphGeneration == gen else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                self.collapsed = false
+                self.morph = nil
+                self.morphPhase = false
+            }
+            p.isMorphing = false
+            p.minSize = self.normalMinSize
+            p.setFrame(target, display: false)
+            p.saveFrame(usingName: self.autosave)
+            self.onShapeChange?()
+            p.contentView?.layoutSubtreeIfNeeded()
+            p.displayIfNeeded()
+            CATransaction.commit()
         }
     }
 }
@@ -194,33 +330,107 @@ struct WidgetSizeMenu: View {
     }
 }
 
-/// 窗口最外层：展开时显示原来的内容，缩小时只显示一条
-/// （原来的内容一直留着、只是藏起来，展开后还在原来那一页）
+/// 窗口最外层：静止时显示正常面板或角落小图标；收起/展开时在一个固定透明舞台内，
+/// 由同一个 SwiftUI 视图以弹簧动画连续形变尺寸、位置、圆角与内容/图案渐变（借鉴 DynamicNotchKit / boring.notch）。
 struct CollapsibleRoot<Content: View>: View {
     @ObservedObject var state: PanelState
+    @EnvironmentObject var settings: WindowSettings
+    @Environment(\.backdrop) private var backdrop
+    @Environment(\.isNotePanel) private var isNote
+    @Environment(\.colorScheme) private var colorScheme
     let content: Content
 
     var body: some View {
-        ZStack(alignment: .top) {
+        let m = state.morph
+        let activeRect = m.map { state.morphPhase ? $0.toRect : $0.fromRect }
+        let activeRadius = m.map { state.morphPhase ? $0.toRadius : $0.fromRadius } ?? 0
+        let mainOpacity: Double = {
+            if let m { return (m.collapsing ? !state.morphPhase : state.morphPhase) ? 1 : 0 }
+            return state.collapsed ? 0 : 1
+        }()
+        let collapsedOpacity: Double = {
+            if let m { return (m.collapsing ? state.morphPhase : !state.morphPhase) ? 1 : 0 }
+            return state.collapsed ? 1 : 0
+        }()
+        let mainScale: CGFloat = {
+            if let m { return (m.collapsing ? !state.morphPhase : state.morphPhase) ? 1.0 : 0.88 }
+            return 1.0
+        }()
+        let morphShape = RoundedRectangle(cornerRadius: activeRadius, style: .continuous)
+
+        let isCircleTarget = (m?.targetShape ?? state.shape) == .circle
+        let iconScale: CGFloat = {
+            if let m { return (m.collapsing ? state.morphPhase : !state.morphPhase) ? 1.0 : 0.76 }
+            return 1.0
+        }()
+
+        let cardBody = ZStack(alignment: .topLeading) {
+            // 保持同一个 content 实例不被 if/else 销毁重建，保留便签编辑状态与滚动位置
             content
                 .modifier(WidgetContainer())
                 .modifier(RecedeEffect())
-                .opacity(state.collapsed ? 0 : 1)
-                .allowsHitTesting(!state.collapsed)
-                .accessibilityHidden(state.collapsed)
+                .frame(width: m?.frozenSize.width, height: m?.frozenSize.height, alignment: .topLeading)
+                .scaleEffect(mainScale, anchor: .topLeading)
+                .opacity(mainOpacity)
+                .allowsHitTesting(!state.collapsed && m == nil)
+                .accessibilityHidden(mainOpacity == 0)
+
+            Group {
+                if isCircleTarget {
+                    CollapsedCircle(state: state, inMorphStage: m != nil)
+                        .scaleEffect(iconScale)
+                } else {
+                    CollapsedBar(state: state)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isCircleTarget ? .center : .top)
+            .opacity(collapsedOpacity)
+            .allowsHitTesting(state.collapsed && m == nil)
+            .accessibilityHidden(collapsedOpacity == 0)
         }
-        // 缩小时窗口只有一条高：从顶上对齐，藏起来的内容超出的部分剪掉（不然会把这一条挤出窗口）
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
-        .clipped()
-        // 这一条从窗口最顶上开始
-        .overlay(alignment: .top) {
-            if state.isCircle {
-                CollapsedCircle(state: state).ignoresSafeArea()
-            } else if state.collapsed {
-                CollapsedBar(state: state).ignoresSafeArea()
+        .background {
+            if m != nil {
+                morphSurface
             }
         }
+        .frame(
+            minWidth: m == nil ? 0 : activeRect?.width,
+            maxWidth: m == nil ? .infinity : activeRect?.width,
+            minHeight: m == nil ? 0 : activeRect?.height,
+            maxHeight: m == nil ? .infinity : activeRect?.height,
+            alignment: .topLeading
+        )
+        .clipped()
+
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            cardBody
+                .clipShape(morphShape)
+                .overlay {
+                    if m != nil {
+                        morphShape.strokeBorder(
+                            settings.translucent ? Color.white.opacity(0.26) : Color.primary.opacity(0.14),
+                            lineWidth: 0.75
+                        )
+                    }
+                }
+                .offset(x: activeRect?.minX ?? 0, y: activeRect?.minY ?? 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .environment(\.panelState, state)
+    }
+
+    @ViewBuilder
+    private var morphSurface: some View {
+        let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if settings.translucent && !(isNote && settings.noteStyle != .widget) {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(Color(nsColor: backdrop.tint(dark: systemDark)))
+            }
+        } else {
+            Rectangle().fill(Color(nsColor: .windowBackgroundColor))
+        }
     }
 }
 
@@ -249,25 +459,40 @@ struct CollapsedBar: View {
     }
 }
 
-/// 缩成小圆：只有图标。按住拖动，点一下放大（在窗口那边处理：PlanPanel.sendEvent）
+/// 缩成小图标：与形变动画末帧共用同一套 SwiftUI 毛玻璃材质，零切换闪烁，按住可拖动，点一下平滑展开
 struct CollapsedCircle: View {
     @ObservedObject var state: PanelState
     @EnvironmentObject var settings: WindowSettings
+    @Environment(\.backdrop) private var backdrop
+    var inMorphStage = false
+    @State private var hovering = false
+
+    private var isMainPlan: Bool { state.autosave == "DailyPlanPanel" }
 
     var body: some View {
+        let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ZStack {
-            // 半透明时底下是窗口的玻璃（已经切成圆的）；不透明时自己画一个圆
-            if !settings.translucent {
-                Circle().fill(.regularMaterial)
-                Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+            if !inMorphStage {
+                if settings.translucent {
+                    Circle().fill(.ultraThinMaterial)
+                    Circle().fill(Color(nsColor: backdrop.tint(dark: systemDark)))
+                    Circle().strokeBorder(Color.white.opacity(hovering ? 0.42 : 0.26), lineWidth: 0.75)
+                } else {
+                    Circle().fill(Color(nsColor: .windowBackgroundColor))
+                    Circle().strokeBorder(Color.primary.opacity(hovering ? 0.24 : 0.14), lineWidth: 0.75)
+                }
             }
-            Image(systemName: state.icon)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(state.noteColor ?? Color.secondary)
+
+            Image(systemName: isMainPlan ? "checklist" : state.icon)
+                .font(.system(size: isMainPlan ? 17 : 16, weight: .semibold))
+                .foregroundStyle(state.noteColor ?? (settings.translucent ? Color.white.opacity(0.95) : Color.primary))
         }
         .frame(width: PanelState.circleSize, height: PanelState.circleSize)
+        .scaleEffect(!inMorphStage && hovering ? 1.07 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: hovering)
         .contentShape(Circle())
-        .help("\(state.title)：点一下放大，按住可以拖动")
+        .onHover { hovering = $0 }
+        .help("\(state.title)：点一下展开，按住可拖动")
     }
 }
 

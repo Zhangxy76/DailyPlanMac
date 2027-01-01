@@ -314,6 +314,7 @@ struct AppMenuItems: View {
         }
         Menu("外观与窗口") {
             Toggle("半透明（像桌面小组件）", isOn: $settings.translucent)
+            Toggle("完成烟花特效", isOn: $settings.confettiEnabled)
             WidgetSizeMenu()
             Divider()
             Menu("计划显示") {

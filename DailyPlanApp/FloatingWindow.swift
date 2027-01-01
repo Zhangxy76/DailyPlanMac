@@ -72,7 +72,11 @@ final class WindowSettings: ObservableObject {
     @Published var noteCollapseStyle: CollapseStyle {
         didSet { UserDefaults.standard.set(noteCollapseStyle.rawValue, forKey: "noteCollapseStyle"); changed.send() }
     }
-    /// 便签样式：经典便利贴 / 极简悬浮 / 桌面小组件
+    /// 勾选完成任务时的彩花/五彩纸屑特效（默认开启，可在设置里关闭）
+    @Published var confettiEnabled: Bool {
+        didSet { UserDefaults.standard.set(confettiEnabled, forKey: "confettiEnabled") }
+    }
+    /// 便签样式：深顶白纸 / 彩色便利贴 / 桌面小组件
     @Published var noteStyle: NoteStyle {
         didSet { UserDefaults.standard.set(noteStyle.rawValue, forKey: "noteStyle"); changed.send() }
     }
@@ -91,13 +95,14 @@ final class WindowSettings: ObservableObject {
 
     private init() {
         UserDefaults.standard.register(defaults: ["pinned": true, "desktopMode": false, "showInDock": true,
-                                                  "allowAPI": true])
+                                                  "allowAPI": true, "confettiEnabled": true])
         allowAPI = UserDefaults.standard.bool(forKey: "allowAPI")
+        confettiEnabled = UserDefaults.standard.bool(forKey: "confettiEnabled")
         translucent = UserDefaults.standard.bool(forKey: "translucent")
         pinned = UserDefaults.standard.bool(forKey: "pinned")
         showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         desktopMode = UserDefaults.standard.bool(forKey: "desktopMode")
-        let planStyle = CollapseStyle(rawValue: UserDefaults.standard.string(forKey: "collapseStyle") ?? "") ?? .bar
+        let planStyle = CollapseStyle(rawValue: UserDefaults.standard.string(forKey: "collapseStyle") ?? "") ?? .circle
         collapseStyle = planStyle
         // 以前只有一个设置：便签先沿用它
         noteCollapseStyle = CollapseStyle(rawValue: UserDefaults.standard.string(forKey: "noteCollapseStyle") ?? "") ?? planStyle
@@ -144,6 +149,10 @@ final class PlanPanel: NSPanel {
     /// 这个窗口用哪套底色（计划书 / 便签，见 WidgetLook.swift）
     var backdrop = Backdrop.plan
     var isNote = false
+    /// 收起/展开动画期间窗口临时扩大为透明舞台，隐藏 AppKit 底层玻璃交由 SwiftUI 单一视图做 120Hz 弹簧形变
+    var isMorphing = false
+    weak var glassView: NSView?
+    weak var tintView: NSView?
     override var canBecomeKey: Bool { true }
     /// 半透明（小组件样式）时不当“主窗口”：一变成当前窗口，系统就把玻璃切成全透的样子
     override var canBecomeMain: Bool { !WindowSettings.shared.translucent }
@@ -264,6 +273,27 @@ final class PlanPanel: NSPanel {
         let sel = NSSelectorFromString("_cornerMaskChanged")
         if responds(to: sel) { perform(sel) }
         invalidateShadow()
+    }
+
+    func enterMorphStage(union: NSRect) {
+        isMorphing = true
+        setResizeHandlesHidden(true)
+        minSize = .zero
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        squareCorners = true
+        hasShadow = false
+        glassView?.isHidden = true
+        tintView?.isHidden = true
+        contentView?.layer?.cornerRadius = 0
+        contentView?.layer?.masksToBounds = false
+        WindowBlur.set(self, radius: 0)
+        setFrame(union, display: true)
+    }
+
+    func setResizeHandlesHidden(_ hidden: Bool) {
+        for v in contentView?.subviews ?? [] where v is ResizeHandle {
+            v.isHidden = hidden
+        }
     }
     @objc func _cornerMask() -> NSImage? {
         if squareCorners && collapseState?.collapsed != true && collapseState?.isCircle != true {
@@ -582,7 +612,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.collapseState = state
         state.onShapeChange = { [weak self, weak p] in if let p { self?.applyLook(to: p) } }
         // 最底下一层是玻璃（半透明时显示，像桌面小组件），上面放 SwiftUI 界面
-        let container = NSView()
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.wantsLayer = true
         // 玻璃下面一层底色：自己定模糊程度时，系统只模糊有颜色的地方，所以这层一直有一点点颜色
         let tintView = NSView(frame: container.bounds)
         tintView.autoresizingMask = [.width, .height]
@@ -605,6 +636,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
         container.addSubview(host)
+        p.tintView = tintView
+        p.glassView = glass
         p.contentView = container
         // 没有窗框（半透明）时四边四角加上调大小的细条（见 ResizeHandle）
         ResizeHandle.install(in: container)
@@ -854,6 +887,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let panelMask: NSWindow.StyleMask = [.borderless, .resizable, .nonactivatingPanel]
 
     private func applyLook(to p: PlanPanel) {
+        guard !p.isMorphing else { return }
         let on = WindowSettings.shared.translucent
         /// 系统现在是不是深色外观
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -865,13 +899,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for v in p.contentView?.subviews ?? [] where v is ResizeHandle { v.isHidden = collapsedNow }
         let squareNote = isNotePanel(p) && WindowSettings.shared.noteStyle != .widget
         let isSquarePaper = squareNote && !collapsedNow && !circle
-        let useGlass = on && !isSquarePaper
+        // 缩成小圆圈时直接由 SwiftUI 渲染与形变动画完全一致的毛玻璃圆球，避免末帧切换 NSGlassEffectView 闪屏
+        let useGlass = on && !isSquarePaper && !circle
         p.squareCorners = isSquarePaper
         let normalRadius: CGFloat = isSquarePaper ? 0 : WidgetSize.cornerRadius
         // 缩成一条时圆角不能超过一半高度，不然两头会变尖
         let radius: CGFloat = circle ? PanelState.circleSize / 2 : collapsedNow ? PanelState.barHeight / 2 : normalRadius
         // 贴在桌面的半透明窗口不要投影：系统桌面小组件没有投影，有投影会沿着圆角画出一圈硬的深色细边
-        p.hasShadow = !useGlass
+        p.hasShadow = !on || isSquarePaper
         // 小组件样式：只有点到输入框才接收键盘；点按钮、打勾、拖动都不会变成当前窗口，玻璃保持小组件的样子
         p.becomesKeyOnlyIfNeeded = on
         if on, p.isKeyWindow { p.resignKey() }
@@ -882,9 +917,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.contentView?.layer?.cornerCurve = circle ? .circular : .continuous
         p.contentView?.layer?.cornerRadius = !useGlass && !circle ? radius : 0
         p.contentView?.layer?.masksToBounds = !useGlass && !circle
-        // 纸面便签（深顶白纸 / 彩色便利贴）固定浅色外观配深色字；小组件风格跟随玻璃规则
-        p.appearance = isSquarePaper ? NSAppearance(named: .aqua) : (useGlass && !dark ? NSAppearance(named: .darkAqua) : nil)
-        if let glass = p.contentView?.subviews.first(where: { $0.identifier == Self.glassID }) {
+        // 纸面便签（深顶白纸 / 彩色便利贴）固定浅色外观配深色字；半透明窗口（含小圆球）统一浅色字
+        p.appearance = isSquarePaper ? NSAppearance(named: .aqua) : ((useGlass || (on && circle)) && !dark ? NSAppearance(named: .darkAqua) : nil)
+        if let glass = p.glassView {
             glass.isHidden = !useGlass
             let tint = p.backdrop.tint(dark: dark)
             p.shapeRadius = radius
@@ -894,7 +929,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                       g.responds(to: NSSelectorFromString("_variant")) else { return false }
                 return (g.value(forKey: "_variant") as? Int) == 15
             }()
-            let tintView = p.contentView?.subviews.first { $0.identifier == Self.tintID }
+            let tintView = p.tintView
             tintView?.isHidden = !(useGlass && ownBlur)
             if useGlass && ownBlur {
                 // 亮边用系统玻璃，底色和模糊自己来（模糊轻一点，跟桌面小组件一样能看出后面的东西）

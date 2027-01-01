@@ -28,7 +28,13 @@ struct TaskSection: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(rows) { row in
                 TaskRowView(row: row,
-                            onToggle: { store.toggleTask(plan, date, row) },
+                            onToggle: {
+                                let willComplete = !row.done
+                                store.toggleTask(plan, date, row)
+                                if willComplete {
+                                    ConfettiController.shared.celebrateCheck(store: store)
+                                }
+                            },
                             onEdit: { request(.edit, row) },
                             onDelete: { request(.delete, row) })
             }

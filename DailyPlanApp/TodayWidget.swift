@@ -40,11 +40,15 @@ struct TodayTask: Identifiable {
         details = progress.details[key] ?? TaskDetails()
     }
 
-    func toggle(_ store: PlanStore) {
+    @MainActor func toggle(_ store: PlanStore) {
+        let willComplete = !done
         if let extra {
             store.toggleTask(plan, day.date, extra)
         } else {
             store.binding(plan, day.date, key == "learn" ? \.learn : \.leetcode).wrappedValue.toggle()
+        }
+        if willComplete {
+            ConfettiController.shared.celebrateCheck(store: store)
         }
     }
 

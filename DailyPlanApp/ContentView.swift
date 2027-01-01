@@ -451,7 +451,13 @@ struct CheckRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Button { checked.toggle() } label: {
+            Button {
+                let willComplete = !checked
+                checked.toggle()
+                if willComplete {
+                    ConfettiController.shared.celebrateCheck(store: PlanStore.shared)
+                }
+            } label: {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
                     .font(.title3)
                     .foregroundStyle(checked ? Color.accentColor : .secondary)
